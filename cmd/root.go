@@ -24,11 +24,18 @@ import (
 	"github.com/spot-go/spot-go/internal/ui/views/player"
 )
 
-// rootCmd represents the base command when called without any subcommands
+// rootCmd is spot-go itself, which opens the player, and its commands are
+// those that control Spotify from the shell, each in a file of its own here.
+// Cobra adds help, and completion, which writes the shell completion
+// scripts.
 var rootCmd = &cobra.Command{
 	Use:   "spot-go",
-	Short: "A complete spotify tui",
-	Run:   run,
+	Short: "A Spotify terminal UI",
+	Long: `spot-go is a Spotify terminal UI. With no command, it opens the player.
+
+The commands show and control what Spotify plays, from the shell, with the
+Spotify login of spot-go.`,
+	Run: run,
 }
 
 // stderrLog has what goes to standard error while spot-go runs, on macOS.
@@ -160,8 +167,8 @@ func loadSettings() error {
 	return soloist.CreateFolder()
 }
 
-// Execute adds all child commands to the root command and sets flags appropriately.
-// This is called by main.main(). It only needs to happen once to the rootCmd.
+// Execute runs spot-go, or the command its arguments name. main.main calls
+// it.
 func Execute() {
 	err := rootCmd.Execute()
 	if err != nil {

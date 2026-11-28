@@ -47,12 +47,30 @@ func TestClientIDFromEnv(t *testing.T) {
 	}
 }
 
-// withSettings makes s the settings spot-go loaded, for the test.
+// withSettings makes s the settings spot-go loaded, for the test, and
+// the login saved, which no other run of spot-go refreshes.
 func withSettings(t *testing.T, s *config.Settings) {
 	t.Helper()
 	old := config.AppSettings
+	oldLock, oldLoad, oldUse, oldSave := lockLogin, loadAuth, useToken, saveToken
 	config.AppSettings = s
-	t.Cleanup(func() { config.AppSettings = old })
+	lockLogin = func(time.Duration) (func(), error) { return func() {}, nil }
+	loadAuth = func() (*config.Auth, error) {
+		if s == nil || s.Auth == nil {
+			return nil, nil
+		}
+		a := *s.Auth
+		return &a, nil
+	}
+	useToken = func(*oauth2.Token) { t.Error("took a token another run saved, with no other run") }
+	saveToken = func(token *oauth2.Token) error {
+		s.Auth.Token = token
+		return nil
+	}
+	t.Cleanup(func() {
+		config.AppSettings = old
+		lockLogin, loadAuth, useToken, saveToken = oldLock, oldLoad, oldUse, oldSave
+	})
 }
 
 func TestLoggedInClientID(t *testing.T) {

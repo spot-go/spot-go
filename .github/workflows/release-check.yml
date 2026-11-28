@@ -11,7 +11,9 @@ on:
       - go.mod
       - go.sum
       - main.go
-      - cmd/version.go
+      # The commands, whose shell completion the packages install.
+      - cmd/**
+      - scripts/completions.sh
       - internal/media/**
 
 permissions:
@@ -50,6 +52,15 @@ jobs:
           otool -L "$bin" | grep -q MediaPlayer.framework
           codesign --verify "$bin"
 
+      - name: Check the shell completions
+        run: |
+          # In every archive, and complete the commands of spot-go.
+          for archive in dist/*.tar.gz; do
+            for shell in bash zsh fish; do
+              tar -xzOf "$archive" "completions/spot-go.$shell" | grep -q __complete
+            done
+          done
+
       - name: Install the cask with Homebrew
         run: |
           brew tap-new --no-git spot-go/check
@@ -63,6 +74,10 @@ jobs:
           # As the README says to, by its full name, which trusts the cask.
           brew install --cask spot-go/check/spot-go
           spot-go --version
+          prefix=$(brew --prefix)
+          ls -l "$prefix/etc/bash_completion.d/spot-go" \
+            "$prefix/share/zsh/site-functions/_spot-go" \
+            "$prefix/share/fish/vendor_completions.d/spot-go.fish"
           bin=$(echo "$(brew --prefix)"/Caskroom/spot-go/*/spot-go)
           xattr -l "$bin"
           if xattr -p com.apple.quarantine "$bin" 2>/dev/null; then

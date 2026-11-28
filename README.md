@@ -116,6 +116,76 @@ The API key is passed to Soloist on its command line, so other users of the same
 
 spot-go also starts Soloist with its local WebSocket API on `127.0.0.1`, on a port the system picks, and changes shuffle and repeat on spot-go's device through it, with `soloist ctl`: the Spotify Web API can't change them on Soloist. The API has no authentication and doesn't check where a connection comes from, so programs on the same computer, and web pages open in a browser on it, that find the port can control Soloist and see what it plays. Other computers can't reach it.
 
+## Commands
+
+With no command, `spot-go` opens the player. Its commands work from the shell, with the Spotify login of spot-go, so log in with spot-go first. They run while spot-go runs too, and while it plays in the background. `spot-go help` lists them, and `spot-go help <command>` shows what one does.
+
+### status
+
+`spot-go status` shows what Spotify is playing, on any device:
+
+```
+$ spot-go status
+Playing   Paranoid
+Artist    Black Sabbath
+Album     Paranoid
+Progress  1:00 / 2:48
+Device    spot-go@macbook (Computer, volume 55%)
+Shuffle   off
+Repeat    on
+```
+
+An episode shows its podcast in place of the artist and album. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
+
+`spot-go status --json` prints it as JSON, for scripts and status bars, with the names and values of the Spotify Web API: `repeat` is `off`, `context` or `track`, `currently_playing_type` is `track`, `episode`, `ad` or `unknown`, and times are in milliseconds. `device`, `context` and `item` are `null` when Spotify doesn't say, as when nothing plays:
+
+```json
+{
+  "playing": true,
+  "currently_playing_type": "track",
+  "progress_ms": 60000,
+  "shuffle": false,
+  "repeat": "context",
+  "device": {"id": "...", "name": "spot-go@macbook", "type": "Computer", "volume_percent": 55},
+  "context": {"type": "playlist", "uri": "spotify:playlist:..."},
+  "item": {
+    "type": "track",
+    "uri": "spotify:track:...",
+    "name": "Paranoid",
+    "artists": ["Black Sabbath"],
+    "album": "Paranoid",
+    "show": "",
+    "duration_ms": 168000,
+    "artwork_url": "https://i.scdn.co/image/..."
+  }
+}
+```
+
+`volume_percent` is `null` for a device that doesn't let Spotify change its volume. For example, `spot-go status --json | jq -r '.item.name // empty'` prints the name of what plays.
+
+When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
+
+### Shell completion
+
+The Homebrew cask, the AUR package, the Debian, Fedora and Alpine packages and the Nix package install the completion of bash, zsh and fish, so `spot-go <tab>` completes the commands and their flags. bash needs the `bash-completion` package. With Homebrew, zsh needs Homebrew's completions in its `fpath`, as [Homebrew's Shell Completion](https://docs.brew.sh/Shell-Completion) shows.
+
+With the install script or `go install`, `spot-go completion` writes the script of your shell, and `spot-go completion <shell> --help` shows how to load it. For example:
+
+```bash
+# bash, with bash-completion
+spot-go completion bash > ~/.local/share/bash-completion/completions/spot-go
+
+# zsh: in ~/.zshrc, after compinit
+source <(spot-go completion zsh)
+
+# fish
+spot-go completion fish > ~/.config/fish/completions/spot-go.fish
+```
+
+### Sharing the login
+
+The commands and spot-go share the Spotify login spot-go saves in `settings.json`, in its config folder. The token lasts an hour. Spotify can give a new refresh token as it refreshes it, and then takes back the one before, so a run of spot-go that refreshed it with a refresh token another run used already would fail, and could end the login. So the runs of spot-go refresh it one at a time, with a lock on `settings.lock` next to `settings.json`, and each one first takes the token another run saved since.
+
 ## Keys
 
 - `?` lists the keys and what they do: the keys of the open tab, the keys that control Spotify and the other keys of spot-go. `←` and `→` switch tabs under the list, to see the keys of each tab, `↑` and `↓`, or `pgup`, `pgdown`, `home` and `end`, scroll it when it doesn't fit the window, and the keys that control Spotify keep working. `?` or `esc` closes it. The keys under the list on the right of each tab end with `? keys`. While you type a search or a filter, `?` is typed like any other key, so `? keys` doesn't show then.

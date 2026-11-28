@@ -2,10 +2,12 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/oauth2"
 )
@@ -14,12 +16,13 @@ func useTempFolder(t *testing.T) string {
 	t.Helper()
 
 	dir := filepath.Join(t.TempDir(), "Application Support", "spot-go")
-	oldPath, oldConfig, oldLibrary, oldSettings := Path, configFile, LibraryFile, AppSettings
+	oldPath, oldConfig, oldLibrary, oldLock, oldSettings := Path, configFile, LibraryFile, lockFile, AppSettings
 	Path = dir
 	configFile = filepath.Join(dir, "settings.json")
 	LibraryFile = filepath.Join(dir, "library.json")
+	lockFile = filepath.Join(dir, "settings.lock")
 	t.Cleanup(func() {
-		Path, configFile, LibraryFile, AppSettings = oldPath, oldConfig, oldLibrary, oldSettings
+		Path, configFile, LibraryFile, lockFile, AppSettings = oldPath, oldConfig, oldLibrary, oldLock, oldSettings
 	})
 	return dir
 }
@@ -165,5 +168,75 @@ func TestSaveTokenWritesNewFile(t *testing.T) {
 	}
 	if got := tokenIn(t, b); got != "old" {
 		t.Fatalf("token in the settings.json opened before = %q, want old", got)
+	}
+}
+
+func TestSavedAuthReadsWhatAnotherRunSaved(t *testing.T) {
+	useTempFolder(t)
+	writeOld(t, `{"auth":{"oauth2Token":{"access_token":"old","refresh_token":"r0"},"scopes":["scope"],"clientID":"app"}}`)
+	if err := Load(); err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	// Another run of spot-go refreshed the token.
+	other := `{"auth":{"oauth2Token":{"access_token":"new","refresh_token":"r1"},"scopes":["scope"],"clientID":"app"}}`
+	if err := os.WriteFile(configFile, []byte(other), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := SavedAuth()
+	if err != nil || a == nil || a.Token.AccessToken != "new" || a.Token.RefreshToken != "r1" || a.ClientID != "app" {
+		t.Fatalf("SavedAuth() = %+v, %v, want the new token", a, err)
+	}
+	if got := accessToken(AppSettings); got != "old" {
+		t.Fatalf("loaded token = %q, want old until UseToken", got)
+	}
+	UseToken(a.Token)
+	if got := accessToken(AppSettings); got != "new" {
+		t.Fatalf("loaded token = %q, want new", got)
+	}
+	if got := savedToken(t); got != "new" {
+		t.Fatalf("saved token = %q, want new", got)
+	}
+}
+
+func TestSavedAuthWithoutLogin(t *testing.T) {
+	useTempFolder(t)
+	if a, err := SavedAuth(); err == nil {
+		t.Fatalf("SavedAuth() = %+v with no settings file, want an error", a)
+	}
+	writeOld(t, `{}`)
+	if a, err := SavedAuth(); err != nil || a != nil {
+		t.Fatalf("SavedAuth() = %+v, %v, want no login", a, err)
+	}
+}
+
+func TestLockLoginLetsOneRunRefreshAtATime(t *testing.T) {
+	dir := useTempFolder(t)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, err := LockLogin(time.Second)
+	if err != nil {
+		t.Fatalf("LockLogin() = %v", err)
+	}
+	checkPerm(t, lockFile, 0600)
+	// Another run, which opens the lock file on its own.
+	if _, err := LockLogin(50 * time.Millisecond); !errors.Is(err, ErrLoginLocked) {
+		t.Fatalf("LockLogin() while locked = %v, want ErrLoginLocked", err)
+	}
+
+	locked := make(chan error, 1)
+	go func() {
+		unlock, err := LockLogin(5 * time.Second)
+		if err == nil {
+			unlock()
+		}
+		locked <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	unlock()
+	if err := <-locked; err != nil {
+		t.Fatalf("LockLogin() after the unlock = %v", err)
 	}
 }
