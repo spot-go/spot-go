@@ -112,7 +112,7 @@ On the first run spot-go:
 
 Each Soloist build stops working 90 days after it was built. spot-go downloads a newer one when the current build has less than 14 days left.
 
-The API key is passed to Soloist on its command line, so other users of the same computer can see it in `ps`.
+Soloist takes the API key only on its command line, with no environment variable or file for it, so spot-go passes it there. On Linux, other users of the same computer can see it with `ps`. On macOS, only you and root can see the command lines of your programs, and they can read the key in spot-go's config folder anyway.
 
 spot-go also starts Soloist with its local WebSocket API on `127.0.0.1`, on a port the system picks, and changes shuffle and repeat on spot-go's device through it, with `soloist ctl`: the Spotify Web API can't change them on Soloist. The API has no authentication and doesn't check where a connection comes from, so programs on the same computer, and web pages open in a browser on it, that find the port can control Soloist and see what it plays. Other computers can't reach it.
 
