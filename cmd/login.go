@@ -24,6 +24,9 @@ var (
 	// interruptSignals interrupt a command: ctrl+c, a kill, and the terminal
 	// closing.
 	interruptSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
+
+	// spotifyLogin is spotify.Login, which the tests fake.
+	spotifyLogin = spotify.Login
 )
 
 // withSpotify runs run, for a command that asks Spotify for something, such
@@ -44,7 +47,7 @@ func withSpotify(cmd *cobra.Command, run func(context.Context, *spotify.Client) 
 		if err := config.Load(); err != nil {
 			return err
 		}
-		resp := spotify.Login(ctx)
+		resp := spotifyLogin(ctx)
 		if errors.Is(resp.Err, spotify.ErrNeedsAuth) {
 			return errLoggedOut
 		}

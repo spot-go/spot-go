@@ -461,6 +461,33 @@ func TestLoginEnds(t *testing.T) {
 	}
 }
 
+func TestLoginStopsWaitingForTheLockOnceItsContextEnds(t *testing.T) {
+	forms := tokenServer(t, func(w http.ResponseWriter, form url.Values) { writeToken(w, "new", "refresh") })
+	token := &oauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}
+	withSettings(t, &config.Settings{Auth: &config.Auth{Token: token, Scopes: scopes, ClientID: ownClientID}})
+	// Another run holds the lock, as long as the wait goes on.
+	lockLogin = func(ctx context.Context, timeout time.Duration) (func(), error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, config.ErrLoginLocked
+		}
+	}
+	// As when a signal interrupts spot-go status.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	resp := Login(ctx)
+
+	if resp.Err == nil || !strings.Contains(resp.Err.Error(), context.Canceled.Error()) {
+		t.Fatalf("Login() = %+v, want it to stop waiting for the lock as its context ended", resp)
+	}
+	if len(*forms) != 0 {
+		t.Fatalf("refreshed with %v once interrupted", *forms)
+	}
+}
+
 func TestLoginWithAValidTokenDoesNotRefresh(t *testing.T) {
 	forms := tokenServer(t, func(w http.ResponseWriter, form url.Values) { writeToken(w, "new", "refresh") })
 	token := &oauth2.Token{AccessToken: "valid", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}

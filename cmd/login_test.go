@@ -9,7 +9,29 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/spot-go/spot-go/internal/spotify"
 )
+
+// ignoredAtStart are the signals the tests started out ignoring, as when a
+// shell starts them in the background. interruptible leaves those alone, as
+// it should, and so would the spot-go a test starts, so the tests that send
+// them skip. It is read before any test catches a signal, which would
+// change what signal.Ignored reports.
+var ignoredAtStart = func() map[os.Signal]bool {
+	ignored := map[os.Signal]bool{}
+	for _, s := range interruptSignals {
+		ignored[s] = signal.Ignored(s)
+	}
+	return ignored
+}()
+
+func skipIgnored(t *testing.T, sig os.Signal) {
+	t.Helper()
+	if ignoredAtStart[sig] {
+		t.Skipf("the tests started out ignoring %v", sig)
+	}
+}
 
 // interrupt sends sig to spot-go, and waits for ctx to end, as a refresh of
 // the token would go on meanwhile.
@@ -27,9 +49,43 @@ func interrupt(t *testing.T, ctx context.Context, sig syscall.Signal) error {
 	}
 }
 
+// rerun runs the test name again, in a spot-go of its own, with the
+// variable env set to 1 and a config folder of its own, and returns what
+// that spot-go wrote and how it ended.
+func rerun(t *testing.T, name, env string) ([]byte, error) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$")
+	dir := t.TempDir()
+	c.Env = append(os.Environ(), env+"=1", "XDG_CONFIG_HOME="+dir, "HOME="+dir)
+	out, err := c.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("%s didn't end within 10s:\n%s", name, out)
+	}
+	return out, err
+}
+
+// wantDeathBy fails the test unless err says that sig ended the spot-go
+// rerun started, as a shell checks to stop a loop.
+func wantDeathBy(t *testing.T, out []byte, err error, sig syscall.Signal) {
+	t.Helper()
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		if ok && status.Signaled() && status.Signal() == sig {
+			return
+		}
+	}
+	t.Fatalf("spot-go ended with %v, want %v:\n%s", err, sig, out)
+}
+
 func TestInterruptibleEndsItsContextAndWaitsForTheWork(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
+			skipIgnored(t, sig)
 			finished := false
 			errDone := errors.New("done")
 
@@ -61,13 +117,22 @@ func TestInterruptibleWithoutSignal(t *testing.T) {
 	}
 }
 
+// nohupEnv runs the test as the spot-go nohup started, in
+// TestInterruptibleLeavesIgnoredSignalsIgnored.
+const nohupEnv = "SPOT_GO_TEST_NOHUP"
+
 func TestInterruptibleLeavesIgnoredSignalsIgnored(t *testing.T) {
-	// As nohup starts spot-go.
-	if !signal.Ignored(syscall.SIGHUP) {
-		signal.Ignore(syscall.SIGHUP)
-		t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+	if os.Getenv(nohupEnv) != "1" {
+		// In a spot-go of its own: signal.Reset doesn't undo signal.Ignore,
+		// so SIGHUP would stay ignored for the tests that follow.
+		if out, err := rerun(t, "TestInterruptibleLeavesIgnoredSignalsIgnored", nohupEnv); err != nil {
+			t.Fatalf("%v:\n%s", err, out)
+		}
+		return
 	}
 
+	// As nohup starts spot-go.
+	signal.Ignore(syscall.SIGHUP)
 	got, err := interruptible(context.Background(), func(ctx context.Context) error {
 		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
 			return err
@@ -100,16 +165,32 @@ func TestInterruptedCommandDiesOfTheSignal(t *testing.T) {
 		os.Exit(4)
 	}
 
-	c := exec.Command(os.Args[0], "-test.run=^TestInterruptedCommandDiesOfTheSignal$")
-	c.Env = append(os.Environ(), dieEnv+"=1")
-	err := c.Run()
+	skipIgnored(t, syscall.SIGINT)
+	out, err := rerun(t, "TestInterruptedCommandDiesOfTheSignal", dieEnv)
+	wantDeathBy(t, out, err, syscall.SIGINT)
+}
 
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		t.Fatalf("spot-go ended with %v, want SIGINT", err)
+// statusEnv runs the test as the spot-go status that ctrl+c interrupts, in
+// TestInterruptedStatusDiesOfTheSignal.
+const statusEnv = "SPOT_GO_TEST_STATUS"
+
+func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
+	if os.Getenv(statusEnv) == "1" {
+		// As when another run holds the lock of the login: only the end of
+		// the context of the login ends the wait.
+		spotifyLogin = func(ctx context.Context) spotify.ClientResponse {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				os.Exit(3)
+			}
+			<-ctx.Done()
+			return spotify.ClientResponse{Err: ctx.Err()}
+		}
+		rootCmd.SetArgs([]string{"status"})
+		_ = rootCmd.Execute()
+		os.Exit(4)
 	}
-	status, ok := exit.Sys().(syscall.WaitStatus)
-	if !ok || !status.Signaled() || status.Signal() != syscall.SIGINT {
-		t.Fatalf("spot-go ended with %v, want SIGINT, as a shell checks to stop a loop", exit)
-	}
+
+	skipIgnored(t, syscall.SIGINT)
+	out, err := rerun(t, "TestInterruptedStatusDiesOfTheSignal", statusEnv)
+	wantDeathBy(t, out, err, syscall.SIGINT)
 }
