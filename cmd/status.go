@@ -56,7 +56,16 @@ type (
 	}
 )
 
-const nothingPlaying = "Nothing is playing"
+const (
+	nothingPlaying = "Nothing is playing"
+
+	// progressBarWidth is how many columns the bar of the Progress line
+	// takes, and barFilled, barHalf and barEmpty draw it.
+	progressBarWidth = 20
+	barFilled        = "━"
+	barHalf          = "╸"
+	barEmpty         = "─"
+)
 
 var (
 	statusAsJSON bool
@@ -198,13 +207,27 @@ func writeStatusJSON(w io.Writer, s spotify.Status) error {
 	return e.Encode(out)
 }
 
-// progress is how far something that lasts duration played, such as
-// 1:23 / 3:45. Without a duration, it is how far it played.
+// progress is how far something that lasts duration played, as a bar and
+// the time, such as ━━━━━━━━╸─────────── - 1:40 / 3:45. Without a
+// duration, it is the time it played, with no bar.
 func progress(played, duration time.Duration) string {
+	played = max(played, 0)
 	if duration <= 0 {
 		return clock(played)
 	}
-	return clock(min(played, duration)) + " / " + clock(duration)
+	played = min(played, duration)
+	return progressBar(played, duration) + " - " + clock(played) + " / " + clock(duration)
+}
+
+// progressBar is a bar progressBarWidth columns wide, drawn as the player's,
+// filled for played out of duration in steps of half a column.
+func progressBar(played, duration time.Duration) string {
+	halves := int(max(0, min(2*progressBarWidth, 2*progressBarWidth*int64(played)/int64(duration))))
+	bar := strings.Repeat(barFilled, halves/2)
+	if halves%2 == 1 {
+		bar += barHalf
+	}
+	return bar + strings.Repeat(barEmpty, progressBarWidth-halves/2-halves%2)
 }
 
 // clock is d as minutes and seconds, such as 3:05, or with hours, such as

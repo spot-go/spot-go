@@ -3,13 +3,17 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/spot-go/spot-go/internal/config"
 	"github.com/spot-go/spot-go/internal/spotify"
 )
 
@@ -54,11 +58,16 @@ func interrupt(t *testing.T, ctx context.Context, sig syscall.Signal) error {
 // that spot-go wrote and how it ended.
 func rerun(t *testing.T, name, env string) ([]byte, error) {
 	t.Helper()
+	return rerunIn(t, t.TempDir(), name, env)
+}
+
+// rerunIn is rerun with dir as the home folder and config folder.
+func rerunIn(t *testing.T, dir, name, env string) ([]byte, error) {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$")
-	dir := t.TempDir()
 	c.Env = append(os.Environ(), env+"=1", "XDG_CONFIG_HOME="+dir, "HOME="+dir)
 	out, err := c.CombinedOutput()
 	if ctx.Err() != nil {
@@ -176,6 +185,10 @@ const statusEnv = "SPOT_GO_TEST_STATUS"
 
 func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
 	if os.Getenv(statusEnv) == "1" {
+		// The settings a login saved, in the config folder of the test.
+		if err := config.Load(); err != nil {
+			os.Exit(5)
+		}
 		// As when another run holds the lock of the login: only the end of
 		// the context of the login ends the wait.
 		spotifyLogin = func(ctx context.Context) spotify.ClientResponse {
@@ -193,4 +206,32 @@ func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
 	skipIgnored(t, syscall.SIGINT)
 	out, err := rerun(t, "TestInterruptedStatusDiesOfTheSignal", statusEnv)
 	wantDeathBy(t, out, err, syscall.SIGINT)
+}
+
+// loggedOutEnv runs the test as the spot-go status of someone who never
+// logged in, in TestLoggedOutStatusSavesNothing.
+const loggedOutEnv = "SPOT_GO_TEST_LOGGED_OUT"
+
+func TestLoggedOutStatusSavesNothing(t *testing.T) {
+	if os.Getenv(loggedOutEnv) == "1" {
+		rootCmd.SetArgs([]string{"status"})
+		if err := rootCmd.Execute(); !errors.Is(err, errLoggedOut) {
+			t.Fatalf("spot-go status = %v, want %v", err, errLoggedOut)
+		}
+		return
+	}
+
+	dir := t.TempDir()
+	if out, err := rerunIn(t, dir, "TestLoggedOutStatusSavesNothing", loggedOutEnv); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil && path != dir {
+			err = fmt.Errorf("spot-go status made %s", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

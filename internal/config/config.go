@@ -92,6 +92,35 @@ func Load() error {
 	return AppSettings.Save()
 }
 
+// ErrNoSettings is the error of Read when spot-go saved no settings, or
+// settings.json doesn't hold them.
+var ErrNoSettings = errors.New("spot-go saved no settings")
+
+// Read loads the settings spot-go saved, as Load does, but makes and
+// changes no file, for the commands that only read them, such as spot-go
+// status. Without settings.json, or with one that isn't JSON, it fails with
+// ErrNoSettings.
+func Read() error {
+	var err error
+	Hostname, err = os.Hostname()
+	if err != nil {
+		return fmt.Errorf("fail to get hostname: %w", err)
+	}
+	b, err := os.ReadFile(configFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNoSettings
+	}
+	if err != nil {
+		return fmt.Errorf("fail to read config file: %w", err)
+	}
+	var s Settings
+	if err := json.Unmarshal(b, &s); err != nil {
+		return ErrNoSettings
+	}
+	AppSettings = &s
+	return nil
+}
+
 func (s *Settings) Save() error {
 	saveMu.Lock()
 	defer saveMu.Unlock()

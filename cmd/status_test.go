@@ -32,7 +32,7 @@ func TestWriteStatus(t *testing.T) {
 Playing   Paranoid
 Artist    Black Sabbath
 Album     Paranoid
-Progress  1:00 / 2:48
+Progress  ━━━━━━━───────────── - 1:00 / 2:48
 Device    Pixel 7 (Smartphone, volume 55%)
 Shuffle   off
 Repeat    on
@@ -49,7 +49,7 @@ Repeat    on
 Paused    Under Pressure
 Artists   Queen, David Bowie
 Album     Hot Space
-Progress  3:05 / 4:00
+Progress  ━━━━━━━━━━━━━━━───── - 3:05 / 4:00
 Device    Living Room (TV)
 Shuffle   on
 Repeat    one
@@ -64,7 +64,7 @@ Repeat    one
 			`
 Playing   The Episode
 Podcast   The Daily
-Progress  1:02:03 / 2:00:00
+Progress  ━━━━━━━━━━────────── - 1:02:03 / 2:00:00
 Device    Pixel 7 (Smartphone, volume 55%)
 Shuffle   off
 Repeat    off
@@ -205,8 +205,29 @@ func TestClock(t *testing.T) {
 			t.Errorf("clock(%v) = %q, want %q", d, got, want)
 		}
 	}
-	// Spotify can report a song further than its end, as it ends.
-	if got := progress(3*time.Minute, 2*time.Minute); got != "2:00 / 2:00" {
-		t.Errorf("progress past the end = %q, want 2:00 / 2:00", got)
+}
+
+func TestProgress(t *testing.T) {
+	tests := []struct {
+		name             string
+		played, duration time.Duration
+		want             string
+	}{
+		{"start", 0, 40 * time.Second, "──────────────────── - 0:00 / 0:40"},
+		{"half a column", time.Second, 40 * time.Second, "╸─────────────────── - 0:01 / 0:40"},
+		{"a column", 2 * time.Second, 40 * time.Second, "━─────────────────── - 0:02 / 0:40"},
+		{"half", 20 * time.Second, 40 * time.Second, "━━━━━━━━━━────────── - 0:20 / 0:40"},
+		{"almost the end", 39 * time.Second, 40 * time.Second, "━━━━━━━━━━━━━━━━━━━╸ - 0:39 / 0:40"},
+		{"end", 40 * time.Second, 40 * time.Second, "━━━━━━━━━━━━━━━━━━━━ - 0:40 / 0:40"},
+		// Spotify can report a song further than its end, as it ends.
+		{"past the end", 3 * time.Minute, 2 * time.Minute, "━━━━━━━━━━━━━━━━━━━━ - 2:00 / 2:00"},
+		{"before the start", -time.Second, 40 * time.Second, "──────────────────── - 0:00 / 0:40"},
+		{"hours", 3 * time.Hour, 10 * time.Hour, "━━━━━━────────────── - 3:00:00 / 10:00:00"},
+		{"no duration", 75 * time.Second, 0, "1:15"},
+	}
+	for _, tt := range tests {
+		if got := progress(tt.played, tt.duration); got != tt.want {
+			t.Errorf("%s: progress(%v, %v) = %q, want %q", tt.name, tt.played, tt.duration, got, tt.want)
+		}
 	}
 }

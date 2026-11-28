@@ -264,3 +264,55 @@ func TestLockLoginStopsWaitingWhenItsContextEnds(t *testing.T) {
 		t.Fatalf("LockLogin() waited %v after its context ended", waited)
 	}
 }
+
+func TestReadLoadsTheSettingsSaved(t *testing.T) {
+	useTempFolder(t)
+	saved := `{"auth":{"oauth2Token":{"access_token":"a0","refresh_token":"r0"},"scopes":["scope"],"clientID":"app"}}`
+	writeOld(t, saved)
+	before, err := os.Stat(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Read(); err != nil {
+		t.Fatalf("Read() = %v", err)
+	}
+	if got := accessToken(AppSettings); got != "a0" || AppSettings.Auth.ClientID != "app" || Hostname == "" {
+		t.Fatalf("Read() loaded %+v on %q, want the login saved", AppSettings.Auth, Hostname)
+	}
+	// Unlike Load, it leaves the file as it was, even readable by all.
+	if got, err := os.ReadFile(configFile); err != nil || string(got) != saved {
+		t.Fatalf("settings.json = %s, %v, want it unchanged", got, err)
+	}
+	checkPerm(t, configFile, before.Mode().Perm())
+}
+
+func TestReadMakesNothing(t *testing.T) {
+	cases := map[string]*string{
+		"no settings file": nil,
+		"not json":         ptr("not json"),
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := useTempFolder(t)
+			if content != nil {
+				writeOld(t, *content)
+			}
+
+			if err := Read(); !errors.Is(err, ErrNoSettings) {
+				t.Fatalf("Read() = %v, want ErrNoSettings", err)
+			}
+			if content == nil {
+				if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("Read() made the config folder: %v", err)
+				}
+				return
+			}
+			if got, err := os.ReadFile(configFile); err != nil || string(got) != *content {
+				t.Fatalf("settings.json = %q, %v, want it unchanged", got, err)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }

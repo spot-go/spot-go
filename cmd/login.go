@@ -33,7 +33,8 @@ var (
 // as status, with a client of the Spotify Web API logged in with the login
 // spot-go saved. Unlike spot-go itself, it leaves spot-go in the background
 // and Soloist alone, so the commands run while spot-go runs too. They share
-// the login with it: see spotify.Login.
+// the login with it: see spotify.Login. It saves nothing but the token it
+// refreshes: with no login saved, it fails with errLoggedOut.
 //
 // The context of run ends after requestTimeout, or once a signal, as from
 // ctrl+c, interrupts the command. The signal ends the command at once, but
@@ -44,7 +45,9 @@ var (
 // didn't catch it, so a shell that runs it in a loop stops the loop too.
 func withSpotify(cmd *cobra.Command, run func(context.Context, *spotify.Client) error) error {
 	sig, err := interruptible(cmd.Context(), func(ctx context.Context) error {
-		if err := config.Load(); err != nil {
+		if err := config.Read(); errors.Is(err, config.ErrNoSettings) {
+			return errLoggedOut
+		} else if err != nil {
 			return err
 		}
 		resp := spotifyLogin(ctx)
