@@ -1,0 +1,23 @@
+package cmd
+
+import "github.com/spf13/cobra"
+
+var toggleCmd = playbackCommand(&cobra.Command{
+	Use:   "toggle",
+	Short: "Pause what Spotify plays, or resume it",
+	Long: `Pause what Spotify plays, or resume it when it is paused, as space does in
+the player: see spot-go help pause and spot-go help play. On spot-go's own
+device, Soloist itself pauses or resumes, at once.
+
+It prints nothing. With -v, it shows what Spotify plays then, as status
+does. It fails when Spotify plays on no device it can resume on.
+
+It uses the Spotify login of spot-go, so log in with spot-go first. It runs
+while spot-go runs too.`,
+	Example: `  spot-go toggle
+  spot-go toggle -v`,
+}, toggleChange)
+
+func init() {
+	rootCmd.AddCommand(toggleCmd)
+}

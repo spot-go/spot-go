@@ -158,6 +158,10 @@ func TestInterruptibleLeavesIgnoredSignalsIgnored(t *testing.T) {
 	}
 }
 
+// commandEnv has the command a test runs again in a spot-go of its own, as
+// with rerun.
+const commandEnv = "SPOT_GO_TEST_COMMAND"
+
 // dieEnv runs the test as the spot-go that dies of the signal, in
 // TestInterruptedCommandDiesOfTheSignal.
 const dieEnv = "SPOT_GO_TEST_DIE"
@@ -179,12 +183,12 @@ func TestInterruptedCommandDiesOfTheSignal(t *testing.T) {
 	wantDeathBy(t, out, err, syscall.SIGINT)
 }
 
-// statusEnv runs the test as the spot-go status that ctrl+c interrupts, in
-// TestInterruptedStatusDiesOfTheSignal.
-const statusEnv = "SPOT_GO_TEST_STATUS"
+// interruptedEnv runs the test as the spot-go command, in commandEnv, that
+// ctrl+c interrupts, in TestInterruptedCommandsDieOfTheSignal.
+const interruptedEnv = "SPOT_GO_TEST_INTERRUPTED"
 
-func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
-	if os.Getenv(statusEnv) == "1" {
+func TestInterruptedCommandsDieOfTheSignal(t *testing.T) {
+	if os.Getenv(interruptedEnv) == "1" {
 		// The settings a login saved, in the config folder of the test.
 		if err := config.Load(); err != nil {
 			os.Exit(5)
@@ -198,40 +202,51 @@ func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
 			<-ctx.Done()
 			return spotify.ClientResponse{Err: ctx.Err()}
 		}
-		rootCmd.SetArgs([]string{"status"})
+		rootCmd.SetArgs([]string{os.Getenv(commandEnv)})
 		_ = rootCmd.Execute()
 		os.Exit(4)
 	}
 
 	skipIgnored(t, syscall.SIGINT)
-	out, err := rerun(t, "TestInterruptedStatusDiesOfTheSignal", statusEnv)
-	wantDeathBy(t, out, err, syscall.SIGINT)
+	for _, command := range []string{"status", "play", "pause", "toggle"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv(commandEnv, command)
+			out, err := rerun(t, "TestInterruptedCommandsDieOfTheSignal", interruptedEnv)
+			wantDeathBy(t, out, err, syscall.SIGINT)
+		})
+	}
 }
 
-// loggedOutEnv runs the test as the spot-go status of someone who never
-// logged in, in TestLoggedOutStatusSavesNothing.
+// loggedOutEnv runs the test as the spot-go command, in commandEnv, of
+// someone who never logged in, in TestLoggedOutCommandsSaveNothing.
 const loggedOutEnv = "SPOT_GO_TEST_LOGGED_OUT"
 
-func TestLoggedOutStatusSavesNothing(t *testing.T) {
+func TestLoggedOutCommandsSaveNothing(t *testing.T) {
 	if os.Getenv(loggedOutEnv) == "1" {
-		rootCmd.SetArgs([]string{"status"})
+		command := os.Getenv(commandEnv)
+		rootCmd.SetArgs([]string{command})
 		if err := rootCmd.Execute(); !errors.Is(err, errLoggedOut) {
-			t.Fatalf("spot-go status = %v, want %v", err, errLoggedOut)
+			t.Fatalf("spot-go %s = %v, want %v", command, err, errLoggedOut)
 		}
 		return
 	}
 
-	dir := t.TempDir()
-	if out, err := rerunIn(t, dir, "TestLoggedOutStatusSavesNothing", loggedOutEnv); err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
-		if err == nil && path != dir {
-			err = fmt.Errorf("spot-go status made %s", path)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+	for _, command := range []string{"status", "play", "pause", "toggle"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv(commandEnv, command)
+			dir := t.TempDir()
+			if out, err := rerunIn(t, dir, "TestLoggedOutCommandsSaveNothing", loggedOutEnv); err != nil {
+				t.Fatalf("%v:\n%s", err, out)
+			}
+			err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+				if err == nil && path != dir {
+					err = fmt.Errorf("spot-go %s made %s", command, path)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

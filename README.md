@@ -165,6 +165,19 @@ An episode shows its podcast in place of the artist and album, and an ad shows `
 
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
 
+### play, pause and toggle
+
+`spot-go play` resumes what Spotify plays, on the device it was paused on, and `spot-go pause` pauses it, on any device. `spot-go toggle` pauses it, or resumes it when it is paused, as `space` does in the player, so it suits a keyboard shortcut or a status bar. When Spotify plays on no device, as a while after a pause, `play` and `toggle` resume on spot-go's device, while spot-go runs on this computer or plays in the background, as `space` does.
+
+On spot-go's device, the commands go through Soloist itself, with `soloist ctl`, so the music pauses or resumes at once, and without the Web API. On other devices, such as a phone or the Spotify app, they go through the Spotify Web API.
+
+They print nothing, and do nothing when Spotify already plays, for `play`, or is paused, for `pause`. With `-v`, they then show what Spotify plays, as `spot-go status` does, once Spotify reports the change, which can take a moment. `pause` fails when nothing is playing, as when Spotify plays on no device, and `play` and `toggle` fail when Spotify plays on no device they can resume on. They say why on standard error, and exit with status 1:
+
+```
+$ spot-go pause
+Error: nothing is playing
+```
+
 ### Shell completion
 
 The Homebrew cask, the AUR package, the Debian, Fedora and Alpine packages and the Nix package install the completion of bash, zsh and fish, so `spot-go <tab>` completes the commands and their flags. bash needs the `bash-completion` package. With Homebrew, zsh needs Homebrew's completions in its `fpath`, as [Homebrew's Shell Completion](https://docs.brew.sh/Shell-Completion) shows.
