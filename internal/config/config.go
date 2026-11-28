@@ -96,10 +96,12 @@ func Load() error {
 // settings.json doesn't hold them.
 var ErrNoSettings = errors.New("spot-go saved no settings")
 
-// Read loads the settings spot-go saved, as Load does, but makes and
-// changes no file, for the commands that only read them, such as spot-go
-// status. Without settings.json, or with one that isn't JSON, it fails with
-// ErrNoSettings.
+// Read loads the settings spot-go saved, as Load does, for the commands that
+// only read them, such as spot-go status. Unlike Load, it makes no file and
+// writes none: without settings.json, or with one that isn't JSON, it fails
+// with ErrNoSettings. As Load does, it makes the config folder and
+// settings.json private, when spot-go made them readable to every user
+// before.
 func Read() error {
 	var err error
 	Hostname, err = os.Hostname()
@@ -112,6 +114,12 @@ func Read() error {
 	}
 	if err != nil {
 		return fmt.Errorf("fail to read config file: %w", err)
+	}
+	if err := os.Chmod(Path, 0700); err != nil {
+		return fmt.Errorf("fail to protect config dir: %w", err)
+	}
+	if err := os.Chmod(configFile, 0600); err != nil {
+		return fmt.Errorf("fail to protect config file: %w", err)
 	}
 	var s Settings
 	if err := json.Unmarshal(b, &s); err != nil {

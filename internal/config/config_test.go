@@ -269,10 +269,6 @@ func TestReadLoadsTheSettingsSaved(t *testing.T) {
 	useTempFolder(t)
 	saved := `{"auth":{"oauth2Token":{"access_token":"a0","refresh_token":"r0"},"scopes":["scope"],"clientID":"app"}}`
 	writeOld(t, saved)
-	before, err := os.Stat(configFile)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	if err := Read(); err != nil {
 		t.Fatalf("Read() = %v", err)
@@ -280,11 +276,13 @@ func TestReadLoadsTheSettingsSaved(t *testing.T) {
 	if got := accessToken(AppSettings); got != "a0" || AppSettings.Auth.ClientID != "app" || Hostname == "" {
 		t.Fatalf("Read() loaded %+v on %q, want the login saved", AppSettings.Auth, Hostname)
 	}
-	// Unlike Load, it leaves the file as it was, even readable by all.
+	// As Load, it makes the files spot-go saved before private, but unlike
+	// Load, it doesn't write them.
+	checkPerm(t, Path, 0700)
+	checkPerm(t, configFile, 0600)
 	if got, err := os.ReadFile(configFile); err != nil || string(got) != saved {
 		t.Fatalf("settings.json = %s, %v, want it unchanged", got, err)
 	}
-	checkPerm(t, configFile, before.Mode().Perm())
 }
 
 func TestReadMakesNothing(t *testing.T) {
