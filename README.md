@@ -129,13 +129,13 @@ $ spot-go status
 Playing   Paranoid
 Artist    Black Sabbath
 Album     Paranoid
-Progress  ━━━━━━━───────────── - 1:00 / 2:48
+Progress  ███████░░░░░░░░░░░░░ (1:00 / 2:48)
 Device    spot-go@macbook (Computer, volume 55%)
 Shuffle   off
 Repeat    on
 ```
 
-An episode shows its podcast in place of the artist and album, and an ad shows `An ad`. Progress shows how far it played as a bar, then as time; without a duration, as for a local file, it shows only the time. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
+An episode shows its podcast in place of the artist and album, and an ad shows `An ad`. Progress shows how far it played as a bar, in the player's green on a terminal, then as time; without a duration, as for a local file, it shows only the time. The bar has no colors when the output isn't a terminal, or with `NO_COLOR` set. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
 
 `spot-go status --json` prints it as JSON, for scripts and status bars. The values follow the Spotify Web API: `repeat` is `off`, `context` or `track`, `currently_playing_type` is `track`, `episode`, `ad` or `unknown`, and times are in milliseconds. When Spotify plays on no device, both are empty, and `device`, `context` and `item` are `null`, as they are whenever Spotify doesn't say:
 

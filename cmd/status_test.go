@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spot-go/spot-go/internal/spotify"
 )
 
@@ -32,7 +34,7 @@ func TestWriteStatus(t *testing.T) {
 Playing   Paranoid
 Artist    Black Sabbath
 Album     Paranoid
-Progress  ━━━━━━━───────────── - 1:00 / 2:48
+Progress  ███████░░░░░░░░░░░░░ (1:00 / 2:48)
 Device    Pixel 7 (Smartphone, volume 55%)
 Shuffle   off
 Repeat    on
@@ -49,7 +51,7 @@ Repeat    on
 Paused    Under Pressure
 Artists   Queen, David Bowie
 Album     Hot Space
-Progress  ━━━━━━━━━━━━━━━───── - 3:05 / 4:00
+Progress  ███████████████░░░░░ (3:05 / 4:00)
 Device    Living Room (TV)
 Shuffle   on
 Repeat    one
@@ -64,7 +66,7 @@ Repeat    one
 			`
 Playing   The Episode
 Podcast   The Daily
-Progress  ━━━━━━━━━━────────── - 1:02:03 / 2:00:00
+Progress  ██████████░░░░░░░░░░ (1:02:03 / 2:00:00)
 Device    Pixel 7 (Smartphone, volume 55%)
 Shuffle   off
 Repeat    off
@@ -120,8 +122,9 @@ Progress  0:00
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// As when the output isn't a terminal.
 			var b bytes.Buffer
-			if err := writeStatus(&b, tt.status); err != nil {
+			if err := writeStatus(&colorprofile.Writer{Forward: &b, Profile: colorprofile.NoTTY}, tt.status); err != nil {
 				t.Fatal(err)
 			}
 			if got, want := b.String(), strings.TrimPrefix(tt.want, "\n"); got != want {
@@ -207,27 +210,63 @@ func TestClock(t *testing.T) {
 	}
 }
 
-func TestProgress(t *testing.T) {
+func TestProgressLine(t *testing.T) {
 	tests := []struct {
 		name             string
 		played, duration time.Duration
 		want             string
 	}{
-		{"start", 0, 40 * time.Second, "──────────────────── - 0:00 / 0:40"},
-		{"half a column", time.Second, 40 * time.Second, "╸─────────────────── - 0:01 / 0:40"},
-		{"a column", 2 * time.Second, 40 * time.Second, "━─────────────────── - 0:02 / 0:40"},
-		{"half", 20 * time.Second, 40 * time.Second, "━━━━━━━━━━────────── - 0:20 / 0:40"},
-		{"almost the end", 39 * time.Second, 40 * time.Second, "━━━━━━━━━━━━━━━━━━━╸ - 0:39 / 0:40"},
-		{"end", 40 * time.Second, 40 * time.Second, "━━━━━━━━━━━━━━━━━━━━ - 0:40 / 0:40"},
+		{"start", 0, 40 * time.Second, "░░░░░░░░░░░░░░░░░░░░ (0:00 / 0:40)"},
+		{"half a column", time.Second, 40 * time.Second, "█░░░░░░░░░░░░░░░░░░░ (0:01 / 0:40)"},
+		{"less than half a column", 900 * time.Millisecond, 40 * time.Second, "░░░░░░░░░░░░░░░░░░░░ (0:00 / 0:40)"},
+		{"a column", 2 * time.Second, 40 * time.Second, "█░░░░░░░░░░░░░░░░░░░ (0:02 / 0:40)"},
+		{"half", 20 * time.Second, 40 * time.Second, "██████████░░░░░░░░░░ (0:20 / 0:40)"},
+		{"end", 40 * time.Second, 40 * time.Second, "████████████████████ (0:40 / 0:40)"},
 		// Spotify can report a song further than its end, as it ends.
-		{"past the end", 3 * time.Minute, 2 * time.Minute, "━━━━━━━━━━━━━━━━━━━━ - 2:00 / 2:00"},
-		{"before the start", -time.Second, 40 * time.Second, "──────────────────── - 0:00 / 0:40"},
-		{"hours", 3 * time.Hour, 10 * time.Hour, "━━━━━━────────────── - 3:00:00 / 10:00:00"},
+		{"past the end", 3 * time.Minute, 2 * time.Minute, "████████████████████ (2:00 / 2:00)"},
+		{"before the start", -time.Second, 40 * time.Second, "░░░░░░░░░░░░░░░░░░░░ (0:00 / 0:40)"},
+		{"hours", 3 * time.Hour, 10 * time.Hour, "██████░░░░░░░░░░░░░░ (3:00:00 / 10:00:00)"},
 		{"no duration", 75 * time.Second, 0, "1:15"},
+		{"no duration before the start", -time.Second, 0, "0:00"},
 	}
 	for _, tt := range tests {
-		if got := progress(tt.played, tt.duration); got != tt.want {
-			t.Errorf("%s: progress(%v, %v) = %q, want %q", tt.name, tt.played, tt.duration, got, tt.want)
+		if got := ansi.Strip(progressLine(tt.played, tt.duration)); got != tt.want {
+			t.Errorf("%s: progressLine(%v, %v) = %q, want %q", tt.name, tt.played, tt.duration, got, tt.want)
 		}
+	}
+}
+
+func TestWriteStatusColorsTheBarOnlyOnATerminal(t *testing.T) {
+	status := spotify.Status{Playing: true, Progress: time.Minute, Item: &spotify.StatusItem{Kind: spotify.KindTrack, Name: "Song", Duration: 2 * time.Minute}}
+	const (
+		green     = "\x1b[38;2;29;185;84m"
+		darkGreen = "\x1b[38;2;43;83;47m"
+	)
+	// TTY_FORCE makes the buffer a terminal for colorprofile.
+	terminal := []string{"TERM=xterm-256color", "COLORTERM=truecolor", "TTY_FORCE=1"}
+	tests := []struct {
+		name   string
+		env    []string
+		colors bool
+	}{
+		{"terminal", terminal, true},
+		{"NO_COLOR", append(terminal, "NO_COLOR=1"), false},
+		{"not a terminal", []string{"TERM=xterm-256color", "COLORTERM=truecolor"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var b bytes.Buffer
+			if err := writeStatus(colorprofile.NewWriter(&b, tt.env), status); err != nil {
+				t.Fatal(err)
+			}
+			got := b.String()
+			colored := strings.Contains(got, green+"██████████") && strings.Contains(got, darkGreen+"░░░░░░░░░░")
+			if colored != tt.colors || !tt.colors && strings.Contains(got, "\x1b[3") {
+				t.Fatalf("status = %q, want colors: %v", got, tt.colors)
+			}
+			if want := "Progress  ██████████░░░░░░░░░░ (1:00 / 2:00)\n"; !strings.HasSuffix(ansi.Strip(got), want) {
+				t.Fatalf("status = %q, want it to end with %q", ansi.Strip(got), want)
+			}
+		})
 	}
 }

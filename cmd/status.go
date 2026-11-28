@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 	"unicode"
 
+	"charm.land/bubbles/v2/progress"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 	"github.com/spot-go/spot-go/internal/spotify"
+	"github.com/spot-go/spot-go/internal/ui/styles"
 )
 
 type (
@@ -60,11 +64,8 @@ const (
 	nothingPlaying = "Nothing is playing"
 
 	// progressBarWidth is how many columns the bar of the Progress line
-	// takes, and barFilled, barHalf and barEmpty draw it.
+	// takes.
 	progressBarWidth = 20
-	barFilled        = "━"
-	barHalf          = "╸"
-	barEmpty         = "─"
 )
 
 var (
@@ -93,7 +94,10 @@ while spot-go runs too.`,
 				if statusAsJSON {
 					return writeStatusJSON(cmd.OutOrStdout(), status)
 				}
-				return writeStatus(cmd.OutOrStdout(), status)
+				// The colors of the progress bar, as the terminal shows
+				// them, and none when the output isn't a terminal, or with
+				// NO_COLOR.
+				return writeStatus(colorprofile.NewWriter(cmd.OutOrStdout(), os.Environ()), status)
 			})
 		},
 	}
@@ -106,7 +110,8 @@ func init() {
 
 // writeStatus writes s for people to read, one line for each thing it
 // shows: what plays, its artists and album, or its podcast, how far it
-// played, and the device.
+// played, and the device. The progress bar has colors, which w drops when
+// the output can't show them, as a colorprofile.Writer does.
 func writeStatus(w io.Writer, s spotify.Status) error {
 	var lines [][2]string
 	add := func(label, value string) {
@@ -136,7 +141,9 @@ func writeStatus(w io.Writer, s spotify.Status) error {
 			add(label, strings.Join(item.Artists, ", "))
 			add("Album", item.Album)
 		}
-		add("Progress", progress(s.Progress, item.Duration))
+		// Not through add, which would take the colors of the bar for
+		// control characters.
+		lines = append(lines, [2]string{"Progress", progressLine(s.Progress, item.Duration)})
 	case s.Kind == "ad":
 		add(state, "An ad")
 	case !s.Playing:
@@ -207,27 +214,29 @@ func writeStatusJSON(w io.Writer, s spotify.Status) error {
 	return e.Encode(out)
 }
 
-// progress is how far something that lasts duration played, as a bar and
-// the time, such as ━━━━━━━━╸─────────── - 1:40 / 3:45. Without a
-// duration, it is the time it played, with no bar.
-func progress(played, duration time.Duration) string {
+// progressLine is how far something that lasts duration played, as a bar
+// and the time, such as ███████░░░░░░░░░░░░░ (1:00 / 2:48). Without a duration,
+// it is the time it played, with no bar.
+func progressLine(played, duration time.Duration) string {
 	played = max(played, 0)
 	if duration <= 0 {
 		return clock(played)
 	}
 	played = min(played, duration)
-	return progressBar(played, duration) + " - " + clock(played) + " / " + clock(duration)
+	return progressBar(float64(played)/float64(duration)) + " (" + clock(played) + " / " + clock(duration) + ")"
 }
 
-// progressBar is a bar progressBarWidth columns wide, drawn as the player's,
-// filled for played out of duration in steps of half a column.
-func progressBar(played, duration time.Duration) string {
-	halves := int(max(0, min(2*progressBarWidth, 2*progressBarWidth*int64(played)/int64(duration))))
-	bar := strings.Repeat(barFilled, halves/2)
-	if halves%2 == 1 {
-		bar += barHalf
-	}
-	return bar + strings.Repeat(barEmpty, progressBarWidth-halves/2-halves%2)
+// progressBar is a bar progressBarWidth columns wide, filled for percent,
+// from 0 to 1, in the green of the player, on the dark green of its bar.
+func progressBar(percent float64) string {
+	bar := progress.New(
+		progress.WithWidth(progressBarWidth),
+		progress.WithoutPercentage(),
+		progress.WithFillCharacters(progress.DefaultFullCharFullBlock, progress.DefaultEmptyCharBlock),
+		progress.WithColors(styles.LipglossColorForegroundGreenSpotify),
+	)
+	bar.EmptyColor = styles.LipglossColorDarkGreen
+	return bar.ViewAs(percent)
 }
 
 // clock is d as minutes and seconds, such as 3:05, or with hours, such as
