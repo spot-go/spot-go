@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/spot-go/spot-go/internal/config"
+	"github.com/spot-go/spot-go/internal/soloist"
 	"github.com/spot-go/spot-go/internal/spotify"
 )
 
@@ -212,6 +214,48 @@ func TestInterruptedCommandsDieOfTheSignal(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv(commandEnv, command)
 			out, err := rerun(t, "TestInterruptedCommandsDieOfTheSignal", interruptedEnv)
+			wantDeathBy(t, out, err, syscall.SIGINT)
+		})
+	}
+}
+
+// ownInterruptedEnv runs the test as the spot-go command, in commandEnv,
+// that ctrl+c interrupts while it asks spot-go's own Soloist what it plays,
+// in TestInterruptedOwnPlaybackDiesOfTheSignal.
+const ownInterruptedEnv = "SPOT_GO_TEST_OWN_INTERRUPTED"
+
+// interruptingSoloist is spot-go's own Soloist, which ctrl+c interrupts as
+// it tells what it plays.
+type interruptingSoloist struct{ fakeSoloist }
+
+func (s *interruptingSoloist) State(ctx context.Context) (soloist.State, error) {
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		os.Exit(3)
+	}
+	// As `soloist ctl` would end, of the same ctrl+c.
+	<-ctx.Done()
+	return soloist.State{}, ctx.Err()
+}
+
+func TestInterruptedOwnPlaybackDiesOfTheSignal(t *testing.T) {
+	if os.Getenv(ownInterruptedEnv) == "1" {
+		ownTimeout = 5 * time.Second
+		ownSoloist = &interruptingSoloist{}
+		spotifyRun = func(*cobra.Command, func(context.Context, *spotify.Client) error) error {
+			// The signal didn't end the command.
+			os.Exit(4)
+			return nil
+		}
+		rootCmd.SetArgs([]string{os.Getenv(commandEnv)})
+		_ = rootCmd.Execute()
+		os.Exit(5)
+	}
+
+	skipIgnored(t, syscall.SIGINT)
+	for _, command := range []string{"play", "pause", "toggle"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv(commandEnv, command)
+			out, err := rerun(t, "TestInterruptedOwnPlaybackDiesOfTheSignal", ownInterruptedEnv)
 			wantDeathBy(t, out, err, syscall.SIGINT)
 		})
 	}

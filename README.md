@@ -114,7 +114,7 @@ Each Soloist build stops working 90 days after it was built. spot-go downloads a
 
 Soloist takes the API key only on its command line, with no environment variable or file for it, so spot-go passes it there. On Linux, other users of the same computer can see it with `ps`. On macOS, only you and root can see the command lines of your programs, and they can read the key in spot-go's config folder anyway.
 
-spot-go also starts Soloist with its local WebSocket API on `127.0.0.1`, on a port the system picks, and changes shuffle and repeat on spot-go's device through it, with `soloist ctl`: the Spotify Web API can't change them on Soloist. The API has no authentication and doesn't check where a connection comes from, so programs on the same computer, and web pages open in a browser on it, that find the port can control Soloist and see what it plays. Other computers can't reach it.
+spot-go also starts Soloist with its local WebSocket API on `127.0.0.1`, on a port the system picks, and changes shuffle and repeat on spot-go's device through it, with `soloist ctl`: the Spotify Web API can't change them on Soloist. The [play, pause and toggle](#play-pause-and-toggle) commands use it too, to ask Soloist what it plays and to play or pause it. The API has no authentication and doesn't check where a connection comes from, so programs on the same computer, and web pages open in a browser on it, that find the port can control Soloist and see what it plays. Other computers can't reach it.
 
 ## Commands
 
@@ -167,16 +167,18 @@ When spot-go isn't logged in, or needs you to log in again, the command says so 
 
 ### play, pause and toggle
 
-`spot-go play` resumes what Spotify plays, on the device it was paused on, and `spot-go pause` pauses it, on any device. `spot-go toggle` pauses it, or resumes it when it is paused, as `space` does in the player, so it suits a keyboard shortcut or a status bar. When Spotify plays on no device, as a while after a pause, `play` and `toggle` resume on spot-go's device, while spot-go runs on this computer or plays in the background, as `space` does.
+`spot-go play` resumes what Spotify plays, on the device it was paused on, and `spot-go pause` pauses it, on any device. `spot-go toggle` pauses it, or resumes it when it is paused, as `space` does in the player, so it suits a keyboard shortcut. When Spotify plays on no device, as a while after a pause, `play` and `toggle` resume on spot-go's device, while spot-go runs on this computer or plays in the background, as `space` does.
 
-On spot-go's device, the commands go through Soloist itself, with `soloist ctl`, so the music pauses or resumes at once, and without the Web API. On other devices, such as a phone or the Spotify app, they go through the Spotify Web API.
+On spot-go's device, the commands go through Soloist itself, with `soloist ctl`, so the music pauses or resumes at once, and without the Web API. On other devices, such as a phone or the Spotify app, and when Soloist doesn't answer, they go through the Spotify Web API. The player, and Now Playing or the media controls of spot-go in the background, show the change the next time they ask Spotify what plays, a few seconds later.
 
-They print nothing, and do nothing when Spotify already plays, for `play`, or is paused, for `pause`. With `-v`, they then show what Spotify plays, as `spot-go status` does, once Spotify reports the change, which can take a moment. `pause` fails when nothing is playing, as when Spotify plays on no device, and `play` and `toggle` fail when Spotify plays on no device they can resume on. They say why on standard error, and exit with status 1:
+They print nothing, and do nothing when Spotify already plays, for `play`, or is paused, for `pause`. `pause` fails when nothing is playing, as when Spotify plays on no device, and `play` and `toggle` fail when Spotify plays on no device they can resume on. They say why on standard error, and exit with status 1:
 
 ```
 $ spot-go pause
 Error: nothing is playing
 ```
+
+With `-v` (`--verbose`), after the command, they then show what Spotify plays, as `spot-go status` does, once Spotify reports the change. Spotify takes a moment to report it, and a few seconds when Soloist plays again after a long pause, so they wait up to 10 seconds, and then show the change as Spotify took it. When they can't ask Spotify, as when spot-go needs you to log in again, they say so in a warning, and still exit with status 0, since the change took effect. Before the command, as in `spot-go -v`, `-v` shows the version of spot-go.
 
 ### Shell completion
 

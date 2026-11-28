@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -89,8 +91,12 @@ func (Control) State(ctx context.Context) (State, error) {
 	if err := json.Unmarshal(out, &now); err != nil {
 		return State{}, fmt.Errorf("soloist ctl now: %w", err)
 	}
-	if now.Status == "" {
-		return State{}, errors.New("soloist ctl now: no status")
+	switch now.Status {
+	case Idle, Playing, Paused, Buffering:
+	default:
+		// What a status it doesn't know means, as whether it plays, is
+		// left to the Web API.
+		return State{}, fmt.Errorf("soloist ctl now: unknown status %q", now.Status)
 	}
 	return State{Active: now.IsActive, Status: now.Status}, nil
 }
@@ -107,12 +113,15 @@ func ctl(ctx context.Context, args ...string) error {
 }
 
 // ctlOutput runs `soloist ctl` with args, and returns what it wrote to
-// standard output, such as JSON. What it writes to standard error, such as
-// why it failed, stays out of it.
+// standard output, such as JSON. When it fails, the error is the last line
+// it wrote, to either.
 func ctlOutput(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, binaryFile, append([]string{"ctl", "--data-dir", dataDir}, args...)...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var (
+		stdout bytes.Buffer
+		all    lockedBuffer
+	)
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(&stdout, &all), &all
 	// Once the context ends, don't wait long for what it started to close
 	// its output.
 	cmd.WaitDelay = ctlWaitDelay
@@ -123,12 +132,31 @@ func ctlOutput(ctx context.Context, args ...string) ([]byte, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	for _, out := range []string{stderr.String(), stdout.String()} {
-		if text := lastLine(out); text != "" {
-			return nil, errors.New(text)
-		}
+	if text := lastLine(all.String()); text != "" {
+		// The commands that show the error say it is one.
+		return nil, errors.New(strings.TrimPrefix(text, "Error: "))
 	}
 	return nil, fmt.Errorf("soloist ctl failed: %w", err)
+}
+
+// lockedBuffer is a buffer that a command writes to from both its standard
+// output and its standard error, each of which exec copies on a goroutine of
+// its own.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // lastLine is the last line of out that isn't blank, which is where `soloist

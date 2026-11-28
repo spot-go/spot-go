@@ -47,6 +47,8 @@ func TestControlErrors(t *testing.T) {
 		want   string
 	}{
 		{"message", "echo connecting... >&2\necho 'Spotify Soloist is not running with --ws' >&2\nexit 2", "Spotify Soloist is not running with --ws"},
+		{"message on standard output", "echo connecting... >&2\nsleep 0.1\necho 'Error: Spotify Soloist is not running with --ws'\nexit 2", "Spotify Soloist is not running with --ws"},
+		{"message before a line of macOS", "echo 'Error: no answer' >&2\nsleep 0.1\necho 'spot-go(42) MallocStackLogging: noise' >&2\nexit 3", "no answer"},
 		{"silent", "exit 3", "soloist ctl failed: exit status 3"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -142,6 +144,7 @@ func TestStateAsksSoloist(t *testing.T) {
 			State{Active: true, Status: Playing}, true,
 		},
 		{"buffering", `echo '{"status":"buffering","is_active":true}'`, State{Active: true, Status: Buffering}, true},
+		{"pretty-printed", `printf '{\n  "type": "playback_state",\n  "status": "paused",\n  "is_active": true\n}\n'`, State{Active: true, Status: Paused}, false},
 		{"paused", `echo '{"status":"paused","is_active":true}'`, State{Active: true, Status: Paused}, false},
 		{"idle", `echo '{"status":"idle","is_active":false}'`, State{Status: Idle}, false},
 		{"after a line on standard error", `echo 'spot-go(42) MallocStackLogging: noise' >&2
@@ -172,9 +175,10 @@ func TestStateErrors(t *testing.T) {
 		ctl  string
 		want string
 	}{
-		{"not logged in", "echo 'Error: command requires authentication' >&2\n  exit 3", "Error: command requires authentication"},
+		{"not logged in", "echo 'Error: command requires authentication' >&2\n  exit 3", "command requires authentication"},
 		{"not JSON", "echo nothing", "soloist ctl now: invalid character"},
-		{"no status", `echo '{"is_active":true}'`, "soloist ctl now: no status"},
+		{"no status", `echo '{"is_active":true}'`, `soloist ctl now: unknown status ""`},
+		{"unknown status", `echo '{"status":"stopped","is_active":true}'`, `soloist ctl now: unknown status "stopped"`},
 		{"only noise", "echo 'spot-go(42) MallocStackLogging: noise' >&2\n  exit 2", "soloist ctl failed: exit status 2"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -199,5 +203,30 @@ func TestStateWithoutSoloist(t *testing.T) {
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("State() ran soloist ctl with no Soloist running: %v", err)
+	}
+}
+
+func TestDeviceIDOfTheSoloistAnotherRunStarted(t *testing.T) {
+	useTempFolder(t)
+	startWithCtl(t, "exit 0")
+	// A device ID in the data folder too, which the log's comes before.
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, ".device_id"), []byte("saved\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The run that started Soloist left it, as for the commands, which
+	// find it from another run of spot-go.
+	if id := DeviceID(); id != "84680ce4-e21b-44ea-96eb-921b6f18fc63" {
+		t.Fatalf("DeviceID() = %q, want the one in the log of Soloist", id)
+	}
+
+	if err := os.WriteFile(logFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if id := DeviceID(); id != "saved" {
+		t.Fatalf("DeviceID() = %q with no device in the log, want the one in the data folder", id)
 	}
 }

@@ -1,6 +1,7 @@
 package soloist
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -216,6 +217,10 @@ func pidInFile() (int, bool) {
 	return pid, err == nil
 }
 
+// DeviceID is the device ID of the Soloist spot-go uses, or else of the one
+// spot-go started last, as it wrote in its log as it started, such as one
+// another run of spot-go uses, or else the one Soloist saved in its data
+// folder.
 func DeviceID() string {
 	mu.Lock()
 	p := current
@@ -226,12 +231,37 @@ func DeviceID() string {
 			return id
 		}
 	}
+	if id := loggedDeviceID(); id != "" {
+		return id
+	}
 
 	b, err := os.ReadFile(filepath.Join(dataDir, ".device_id"))
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// loggedDeviceID is the device ID the Soloist spot-go started last wrote to
+// its log, which spot-go empties as it starts Soloist.
+func loggedDeviceID() string {
+	f, err := os.Open(logFile)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	id := ""
+	lines := bufio.NewScanner(f)
+	lines.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for lines.Scan() {
+		if line := lines.Text(); classify(line) == ready {
+			if logged, ok := deviceID(line); ok {
+				id = logged
+			}
+		}
+	}
+	return id
 }
 
 func Err() error {
