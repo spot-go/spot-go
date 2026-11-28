@@ -66,10 +66,11 @@ func (l *sharedLogin) save(clientID string, t *oauth2.Token) {
 // run is a run of spot-go that loaded t, the token of the app clientID.
 func (l *sharedLogin) run(clientID string, t *oauth2.Token) *sharedTokenSource {
 	return &sharedTokenSource{
+		ctx:      context.Background(),
 		token:    t,
 		clientID: clientID,
 		refresh:  l.refresh,
-		lock: func() (func(), error) {
+		lock: func(context.Context) (func(), error) {
 			if l.lockErr != nil {
 				return nil, l.lockErr
 			}
@@ -276,6 +277,50 @@ func TestSharedTokenSourceFailures(t *testing.T) {
 			t.Fatalf("saved %d times, want once", l.saves)
 		}
 	})
+}
+
+func TestSharedTokenSourceStartsNoRefreshOnceItsContextEnded(t *testing.T) {
+	// As when a signal interrupted spot-go status.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	l := newSharedLogin(t, "r0")
+	s := l.run("app", expired("a0", "r0"))
+	s.ctx = ctx
+	if _, err := s.Token(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Token() = %v, want context.Canceled", err)
+	}
+	if len(l.refreshed) != 0 {
+		t.Fatalf("refreshed with %v once interrupted", l.refreshed)
+	}
+
+	// The token another run refreshed needs no refresh.
+	l.save("app", &oauth2.Token{AccessToken: "a1", RefreshToken: "r1", Expiry: time.Now().Add(time.Hour)})
+	wantToken(t, s, "a1")
+}
+
+func TestSessionClientEndsTheRefreshItStartedOnceItsContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A signal interrupts spot-go status meanwhile.
+		cancel()
+		time.Sleep(20 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"access_token":"a1","token_type":"Bearer","expires_in":3600,"refresh_token":"r1"}`)
+	}))
+	defer server.Close()
+	cfg := oauthConfig("app")
+	cfg.Endpoint.TokenURL = server.URL
+	c := newSessionClient(ctx, cfg, expired("a0", "r0"))
+	s := c.httpClient.Transport.(*oauth2.Transport).Source.(*sharedTokenSource)
+	l := newSharedLogin(t)
+	fake := l.run("app", nil)
+	s.lock, s.saved, s.use, s.save = fake.lock, fake.saved, fake.use, fake.save
+
+	wantToken(t, s, "a1")
+	if l.saved == nil || l.saved.Token.RefreshToken != "r1" {
+		t.Fatalf("saved %+v, want the new refresh token r1", l.saved)
+	}
 }
 
 func TestSessionClientRefreshesWithinTheRefreshTimeout(t *testing.T) {

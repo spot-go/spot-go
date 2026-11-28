@@ -51,14 +51,19 @@ type (
 	// the runs refresh one at a time, and each first takes the token another
 	// run saved since, when there is one.
 	sharedTokenSource struct {
-		mu    sync.Mutex
+		mu sync.Mutex
+		// ctx ends the wait for the lock, and keeps a refresh from starting
+		// once it ended, as when a signal interrupts spot-go status. A
+		// refresh that started goes on: see newSessionClient.
+		ctx   context.Context
 		token *oauth2.Token
 		// clientID is the Client ID of the app the login is for.
 		clientID string
 		// refresh gets a new token with the refresh token of t.
 		refresh func(t *oauth2.Token) (*oauth2.Token, error)
-		// lock locks the login saved, until the function it returns runs.
-		lock func() (func(), error)
+		// lock locks the login saved, until the function it returns runs, or
+		// fails once ctx ends.
+		lock func(ctx context.Context) (func(), error)
 		// saved reads the login saved, use takes the token another run
 		// saved, and save saves the token this run refreshed.
 		saved func() (*config.Auth, error)
@@ -295,6 +300,10 @@ func (a *Authorization) complete(end func() ClientResponse) bool {
 	return ran
 }
 
+// Login logs in with the login spot-go saved, and refreshes its token when
+// it expired, with the HTTP client of ctx, when it has one
+// (oauth2.HTTPClient). Once ctx ends, the client it returns refreshes the
+// token no more: see newSessionClient.
 func Login(ctx context.Context) ClientResponse {
 	s := config.AppSettings
 	if s == nil || s.NeedsAuthenticateWebSpotify(scopes) {
@@ -407,20 +416,24 @@ func completeAuth(w http.ResponseWriter, r *http.Request) {
 // newSessionClient is a client that refreshes the token t of the app of
 // cfg, with the HTTP client of ctx, when it has one (oauth2.HTTPClient),
 // within refreshTimeout, and saves it. The timeout of that client stays on
-// the refresh: Web API requests end with their context.
+// the refresh: Web API requests end with their context. Once ctx ends, the
+// client starts no refresh, but a refresh that started doesn't end with it:
+// Spotify may have given a new token, and taken back the one before, which
+// only the end of the refresh saves.
 func newSessionClient(ctx context.Context, cfg *oauth2.Config, t *oauth2.Token) *Client {
 	httpClient := cfg.Client(ctx, t)
 	httpClient.Timeout = 0
 	if transport, ok := httpClient.Transport.(*oauth2.Transport); ok {
 		transport.Source = &sharedTokenSource{
+			ctx:      ctx,
 			token:    t,
 			clientID: cfg.ClientID,
 			refresh: func(t *oauth2.Token) (*oauth2.Token, error) {
-				ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
 				defer cancel()
 				return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: t.RefreshToken}).Token()
 			},
-			lock:  func() (func(), error) { return lockLogin(lockTimeout) },
+			lock:  func(ctx context.Context) (func(), error) { return lockLogin(ctx, lockTimeout) },
 			saved: func() (*config.Auth, error) { return loadAuth() },
 			use:   func(t *oauth2.Token) { useToken(t) },
 			save:  func(t *oauth2.Token) error { return saveToken(t) },
@@ -436,7 +449,7 @@ func (s *sharedTokenSource) Token() (*oauth2.Token, error) {
 	if s.token.Valid() {
 		return s.token, nil
 	}
-	unlock, err := s.lock()
+	unlock, err := s.lock(s.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -450,6 +463,9 @@ func (s *sharedTokenSource) Token() (*oauth2.Token, error) {
 		if t.Valid() {
 			return t, nil
 		}
+	}
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
 	}
 	t, err := s.refresh(s.token)
 	if err != nil {

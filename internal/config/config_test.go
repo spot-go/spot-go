@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -217,19 +218,19 @@ func TestLockLoginLetsOneRunRefreshAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unlock, err := LockLogin(time.Second)
+	unlock, err := LockLogin(context.Background(), time.Second)
 	if err != nil {
 		t.Fatalf("LockLogin() = %v", err)
 	}
 	checkPerm(t, lockFile, 0600)
 	// Another run, which opens the lock file on its own.
-	if _, err := LockLogin(50 * time.Millisecond); !errors.Is(err, ErrLoginLocked) {
+	if _, err := LockLogin(context.Background(), 50*time.Millisecond); !errors.Is(err, ErrLoginLocked) {
 		t.Fatalf("LockLogin() while locked = %v, want ErrLoginLocked", err)
 	}
 
 	locked := make(chan error, 1)
 	go func() {
-		unlock, err := LockLogin(5 * time.Second)
+		unlock, err := LockLogin(context.Background(), 5*time.Second)
 		if err == nil {
 			unlock()
 		}
@@ -239,5 +240,27 @@ func TestLockLoginLetsOneRunRefreshAtATime(t *testing.T) {
 	unlock()
 	if err := <-locked; err != nil {
 		t.Fatalf("LockLogin() after the unlock = %v", err)
+	}
+}
+
+func TestLockLoginStopsWaitingWhenItsContextEnds(t *testing.T) {
+	dir := useTempFolder(t)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := LockLogin(context.Background(), time.Second)
+	if err != nil {
+		t.Fatalf("LockLogin() = %v", err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start := time.Now()
+	if _, err := LockLogin(ctx, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("LockLogin() = %v, want context.Canceled", err)
+	}
+	if waited := time.Since(start); waited > 10*time.Second {
+		t.Fatalf("LockLogin() waited %v after its context ended", waited)
 	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -154,9 +155,9 @@ var ErrLoginLocked = errors.New("another spot-go is refreshing the Spotify login
 // LockLogin locks the Spotify login saved, until the function it returns
 // runs, so the runs of spot-go that share it, such as spot-go status while
 // spot-go runs, refresh its token one at a time. It waits up to timeout for
-// another run to unlock it. A run that ends, even when it crashes, unlocks
-// it.
-func LockLogin(timeout time.Duration) (func(), error) {
+// another run to unlock it, or until ctx ends. A run that ends, even when it
+// crashes, unlocks it.
+func LockLogin(ctx context.Context, timeout time.Duration) (func(), error) {
 	f, err := os.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("fail to open the login lock: %w", err)
@@ -175,7 +176,12 @@ func LockLogin(timeout time.Duration) (func(), error) {
 			f.Close()
 			return nil, ErrLoginLocked
 		}
-		time.Sleep(lockEvery)
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(lockEvery):
+		}
 	}
 	return func() {
 		// Closing the file unlocks it.

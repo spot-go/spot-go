@@ -54,7 +54,7 @@ func withSettings(t *testing.T, s *config.Settings) {
 	old := config.AppSettings
 	oldLock, oldLoad, oldUse, oldSave := lockLogin, loadAuth, useToken, saveToken
 	config.AppSettings = s
-	lockLogin = func(time.Duration) (func(), error) { return func() {}, nil }
+	lockLogin = func(context.Context, time.Duration) (func(), error) { return func() {}, nil }
 	loadAuth = func() (*config.Auth, error) {
 		if s == nil || s.Auth == nil {
 			return nil, nil
