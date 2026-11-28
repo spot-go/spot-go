@@ -85,9 +85,16 @@ const (
 	// login.
 	exchangeTimeout = 30 * time.Second
 	// lockTimeout is how long a run of spot-go waits for another one to
-	// refresh the token of the login they share.
+	// refresh the token of the login they share: longer than a refresh can
+	// take (refreshTimeout).
 	lockTimeout = 45 * time.Second
 )
+
+// refreshTimeout is how long a refresh of the token can take, at most, so a
+// run that refreshes, holding the lock of the login, doesn't keep the other
+// runs waiting for long, as when the network went away in the middle of the
+// refresh.
+var refreshTimeout = 30 * time.Second
 
 // DefaultClientID is the Client ID of spot-go's own Spotify app, which
 // spot-go logs in with when the user gives no Client ID. The app is in
@@ -399,8 +406,8 @@ func completeAuth(w http.ResponseWriter, r *http.Request) {
 
 // newSessionClient is a client that refreshes the token t of the app of
 // cfg, with the HTTP client of ctx, when it has one (oauth2.HTTPClient),
-// and saves it. The timeout of that client stays on the refresh: Web API
-// requests end with their context.
+// within refreshTimeout, and saves it. The timeout of that client stays on
+// the refresh: Web API requests end with their context.
 func newSessionClient(ctx context.Context, cfg *oauth2.Config, t *oauth2.Token) *Client {
 	httpClient := cfg.Client(ctx, t)
 	httpClient.Timeout = 0
@@ -409,6 +416,8 @@ func newSessionClient(ctx context.Context, cfg *oauth2.Config, t *oauth2.Token) 
 			token:    t,
 			clientID: cfg.ClientID,
 			refresh: func(t *oauth2.Token) (*oauth2.Token, error) {
+				ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+				defer cancel()
 				return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: t.RefreshToken}).Token()
 			},
 			lock:  func() (func(), error) { return lockLogin(lockTimeout) },

@@ -14,9 +14,11 @@ import (
 )
 
 type (
-	// statusJSON is what `spot-go status --json` prints. Its names and
-	// values follow the Spotify Web API's: repeat is off, context or track,
-	// and currently_playing_type is track, episode, ad or unknown.
+	// statusJSON is what `spot-go status --json` prints. Its values follow
+	// the Spotify Web API's: repeat is off, context or track, and
+	// currently_playing_type is track, episode, ad or unknown, or both are
+	// empty when Spotify plays on no device. Device, Context and Item are
+	// null when Spotify doesn't say.
 	statusJSON struct {
 		Playing              bool               `json:"playing"`
 		CurrentlyPlayingType string             `json:"currently_playing_type"`
@@ -69,25 +71,21 @@ volume, and shuffle and repeat.
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,
 		Example: `  spot-go status
-  spot-go status --json | jq -r '.item.name'`,
+  spot-go status --json | jq -r '.item.name // empty'`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		SilenceUsage:      true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := spotifyClient()
-			if err != nil {
-				return err
-			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), requestTimeout)
-			defer cancel()
-			status, err := client.Status(ctx)
-			if err != nil {
-				return fmt.Errorf("fail to ask Spotify what plays: %w", err)
-			}
-			if statusAsJSON {
-				return writeStatusJSON(cmd.OutOrStdout(), status)
-			}
-			return writeStatus(cmd.OutOrStdout(), status)
+			return withSpotify(cmd, func(ctx context.Context, client *spotify.Client) error {
+				status, err := client.Status(ctx)
+				if err != nil {
+					return fmt.Errorf("fail to ask Spotify what plays: %w", err)
+				}
+				if statusAsJSON {
+					return writeStatusJSON(cmd.OutOrStdout(), status)
+				}
+				return writeStatus(cmd.OutOrStdout(), status)
+			})
 		},
 	}
 )
@@ -130,10 +128,10 @@ func writeStatus(w io.Writer, s spotify.Status) error {
 			add("Album", item.Album)
 		}
 		add("Progress", progress(s.Progress, item.Duration))
-	case !s.Playing:
-		lines = append(lines, [2]string{nothingPlaying, ""})
 	case s.Kind == "ad":
 		add(state, "An ad")
+	case !s.Playing:
+		lines = append(lines, [2]string{nothingPlaying, ""})
 	default:
 		// Spotify plays something it doesn't name.
 		add(state, "Unknown")

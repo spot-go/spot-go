@@ -190,12 +190,13 @@ func TestSavedAuthReadsWhatAnotherRunSaved(t *testing.T) {
 	if got := accessToken(AppSettings); got != "old" {
 		t.Fatalf("loaded token = %q, want old until UseToken", got)
 	}
-	UseToken(a.Token)
-	if got := accessToken(AppSettings); got != "new" {
-		t.Fatalf("loaded token = %q, want new", got)
+	UseToken(&oauth2.Token{AccessToken: "taken", RefreshToken: "r1"})
+	if got := accessToken(AppSettings); got != "taken" {
+		t.Fatalf("loaded token = %q, want taken", got)
 	}
-	if got := savedToken(t); got != "new" {
-		t.Fatalf("saved token = %q, want new", got)
+	// UseToken doesn't save the token.
+	if got, err := os.ReadFile(configFile); err != nil || string(got) != other {
+		t.Fatalf("settings.json = %s, %v, want what the other run saved", got, err)
 	}
 }
 

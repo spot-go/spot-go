@@ -135,9 +135,9 @@ Shuffle   off
 Repeat    on
 ```
 
-An episode shows its podcast in place of the artist and album. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
+An episode shows its podcast in place of the artist and album, and an ad shows `An ad`. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
 
-`spot-go status --json` prints it as JSON, for scripts and status bars, with the names and values of the Spotify Web API: `repeat` is `off`, `context` or `track`, `currently_playing_type` is `track`, `episode`, `ad` or `unknown`, and times are in milliseconds. `device`, `context` and `item` are `null` when Spotify doesn't say, as when nothing plays:
+`spot-go status --json` prints it as JSON, for scripts and status bars. The values follow the Spotify Web API: `repeat` is `off`, `context` or `track`, `currently_playing_type` is `track`, `episode`, `ad` or `unknown`, and times are in milliseconds. When Spotify plays on no device, both are empty, and `device`, `context` and `item` are `null`, as they are whenever Spotify doesn't say:
 
 ```json
 {
@@ -169,10 +169,11 @@ When spot-go isn't logged in, or needs you to log in again, the command says so 
 
 The Homebrew cask, the AUR package, the Debian, Fedora and Alpine packages and the Nix package install the completion of bash, zsh and fish, so `spot-go <tab>` completes the commands and their flags. bash needs the `bash-completion` package. With Homebrew, zsh needs Homebrew's completions in its `fpath`, as [Homebrew's Shell Completion](https://docs.brew.sh/Shell-Completion) shows.
 
-With the install script or `go install`, `spot-go completion` writes the script of your shell, and `spot-go completion <shell> --help` shows how to load it. For example:
+With the install script or `go install`, `spot-go completion <shell>` writes the completion script of that shell (bash, zsh, fish or powershell), and `spot-go completion <shell> --help` shows how to load it. For example:
 
 ```bash
-# bash, with bash-completion
+# bash, with bash-completion 2 (on macOS, Homebrew's bash and bash-completion@2)
+mkdir -p ~/.local/share/bash-completion/completions
 spot-go completion bash > ~/.local/share/bash-completion/completions/spot-go
 
 # zsh: in ~/.zshrc, after compinit
@@ -184,7 +185,7 @@ spot-go completion fish > ~/.config/fish/completions/spot-go.fish
 
 ### Sharing the login
 
-The commands and spot-go share the Spotify login spot-go saves in `settings.json`, in its config folder. The token lasts an hour. Spotify can give a new refresh token as it refreshes it, and then takes back the one before, so a run of spot-go that refreshed it with a refresh token another run used already would fail, and could end the login. So the runs of spot-go refresh it one at a time, with a lock on `settings.lock` next to `settings.json`, and each one first takes the token another run saved since.
+The commands and spot-go share the Spotify login spot-go saves in `settings.json`, in its config folder. The token lasts an hour. Spotify can give a new refresh token as it refreshes it, and then takes back the one before, so a run of spot-go that refreshed it with a refresh token another run used already would fail, and could end the login. So the runs of spot-go refresh it one at a time, with a lock on `settings.lock` next to `settings.json`, and each one first takes the token another run saved since. A refresh takes 30 seconds at most. A command interrupted while it refreshes, as with `ctrl+c`, ends once the refresh does, so the new token is saved.
 
 ## Keys
 
@@ -259,7 +260,7 @@ When you quit with `ctrl+c` while Spotify plays on spot-go's device, spot-go ask
 
 To quit without the question, use `ctrl+q` or `ctrl+k`. `ctrl+q` quits right away and stops the music, as **Stop** does. `ctrl+k` quits right away and keeps the music playing, as **Keep playing** does. When Spotify plays nothing, is paused, or plays on another device, and before the player shows, `ctrl+k` quits as `ctrl+c` does then. Both work even while you type a search or a filter, where `ctrl+k` then doesn't delete the rest of the line.
 
-The next time spot-go starts, it finds the Soloist left playing and goes on with it, without stopping the music, so you can come back to what plays. If you quit before the player shows, or close the terminal then, that Soloist keeps playing as spot-go found it, and the media keys stay on it. The Soloist left playing keeps its build: when the build gets old, spot-go downloads a newer one the next time it starts Soloist. If the Soloist left playing stops working, spot-go starts a new one instead. If spot-go itself crashes or is killed, Soloist can keep playing too, and the next run finds it the same way.
+The next time spot-go opens the player, it finds the Soloist left playing and goes on with it, without stopping the music, so you can come back to what plays. If you quit before the player shows, or close the terminal then, that Soloist keeps playing as spot-go found it, and the media keys stay on it. The Soloist left playing keeps its build: when the build gets old, spot-go downloads a newer one the next time it starts Soloist. If the Soloist left playing stops working, spot-go starts a new one instead. If spot-go itself crashes or is killed, Soloist can keep playing too, and the next run finds it the same way.
 
 Soloist writes what it does to `soloist.log` next to its binary, in spot-go's config folder (`~/Library/Application Support/spot-go/soloist` on macOS, `~/.config/spot-go/soloist` on Linux), so it can keep playing after spot-go quits. spot-go empties the file each time it starts Soloist.
 
@@ -270,7 +271,7 @@ Soloist plays the music, but it is spot-go that shows it in Now Playing and take
 - Now Playing on macOS, and the MPRIS player on Linux, show what Spotify plays, on any device, as while spot-go runs. spot-go checks it every 5 seconds while it plays, and every 15 seconds while it is paused, or less often while it can't reach Spotify.
 - The play/pause, next and previous keys, and the Now Playing controls, control Spotify on the device it plays on, as while spot-go runs. When Spotify has no active device, as a while after a pause, play resumes on Soloist.
 
-spot-go in the background ends when the Soloist left playing stops, and when spot-go runs again, which takes over the keys. It also ends when Spotify no longer takes spot-go's login, and on Linux when the D-Bus session bus goes away, as when you log out. With no session bus, as over SSH, or on macOS when spot-go was built without cgo, there are no media keys to take, so it ends right away. To end it yourself, run `pkill -f 'spot-go background'`, or, on macOS, quit the `spot-go` process in Activity Monitor while spot-go itself isn't open.
+spot-go in the background ends when the Soloist left playing stops, and when spot-go opens the player again, which takes over the keys. The [commands](#commands), such as `spot-go status`, leave it running. It also ends when Spotify no longer takes spot-go's login, and on Linux when the D-Bus session bus goes away, as when you log out. With no session bus, as over SSH, or on macOS when spot-go was built without cgo, there are no media keys to take, so it ends right away. To end it yourself, run `pkill -f 'spot-go background'`, or, on macOS, quit the `spot-go` process in Activity Monitor while spot-go itself isn't open.
 
 It writes the errors it hits, such as a key Spotify refused, to `background.log`, next to `soloist.log`. spot-go empties the file each time it starts in the background. When spot-go runs with `go run .`, spot-go in the background runs from a copy of it, in the `background` folder next to that file: go run removes the program it builds once spot-go quits, and macOS no longer shows in Now Playing, nor sends the media keys to, a program whose file is gone. spot-go makes the copy again each time it starts in the background that way, and removes it the next time it starts in the background from a program go run didn't build, such as one built with `go build`.
 

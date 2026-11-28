@@ -278,6 +278,40 @@ func TestSharedTokenSourceFailures(t *testing.T) {
 	})
 }
 
+func TestSessionClientRefreshesWithinTheRefreshTimeout(t *testing.T) {
+	answered := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// As when the network goes away in the middle of the refresh.
+		<-answered
+	}))
+	defer server.Close()
+	defer close(answered)
+	old := refreshTimeout
+	refreshTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { refreshTimeout = old })
+	cfg := oauthConfig("app")
+	cfg.Endpoint.TokenURL = server.URL
+	// With no HTTP client of its own, as the player's login.
+	c := newSessionClient(context.Background(), cfg, expired("a0", "r0"))
+	s := c.httpClient.Transport.(*oauth2.Transport).Source.(*sharedTokenSource)
+	fake := newSharedLogin(t, "r0").run("app", nil)
+	s.lock, s.saved, s.use, s.save = fake.lock, fake.saved, fake.use, fake.save
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Token()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Token() = %v, want the refresh to time out", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refresh still runs after its timeout")
+	}
+}
+
 func TestSessionClientRefreshesWithItsApp(t *testing.T) {
 	var form string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

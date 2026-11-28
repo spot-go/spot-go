@@ -100,6 +100,12 @@ Playing  An ad
 Device   Pixel 7 (Smartphone, volume 55%)
 Shuffle  off
 `},
+		{"paused ad", spotify.Status{Kind: "ad", Device: phone, Repeat: spotify.RepeatOff}, `
+Paused   An ad
+Device   Pixel 7 (Smartphone, volume 55%)
+Shuffle  off
+Repeat   off
+`},
 		{"something unnamed", spotify.Status{Playing: true, Kind: "unknown"}, "\nPlaying  Unknown\n"},
 		{
 			"names with control characters",
