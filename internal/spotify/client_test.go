@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -757,52 +756,6 @@ func TestEpisodeInProgress(t *testing.T) {
 		if e.InProgress() {
 			t.Fatalf("%+v is in progress", e)
 		}
-	}
-}
-
-type tokens struct {
-	mu    sync.Mutex
-	next  []*oauth2.Token
-	calls int
-}
-
-func (s *tokens) Token() (*oauth2.Token, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls++
-	if len(s.next) == 0 {
-		return nil, errors.New("refresh token revoked")
-	}
-	t := s.next[0]
-	if len(s.next) > 1 {
-		s.next = s.next[1:]
-	}
-	return t, nil
-}
-
-func TestRefreshedTokensAreSaved(t *testing.T) {
-	first := &oauth2.Token{AccessToken: "a1", RefreshToken: "r1"}
-	second := &oauth2.Token{AccessToken: "a2", RefreshToken: "r2"}
-	src := &tokens{next: []*oauth2.Token{first, first, second, second}}
-	var saved []string
-	s := &savingTokenSource{src: src, accessToken: first.AccessToken, save: func(t *oauth2.Token) error {
-		saved = append(saved, t.RefreshToken)
-		return errors.New("disk full")
-	}}
-
-	for range 4 {
-		if _, err := s.Token(); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if strings.Join(saved, ",") != "r2" {
-		t.Fatalf("saved = %v, want only the refreshed token", saved)
-	}
-
-	src.next = nil
-	if _, err := s.Token(); err == nil {
-		t.Fatal("a failed refresh did not return the error")
 	}
 }
 

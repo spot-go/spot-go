@@ -35,8 +35,4 @@ func init() {
 	_ = backgroundCmd.MarkFlagRequired(background.SoloistFlag)
 
 	rootCmd.AddCommand(backgroundCmd)
-	// The command is hidden, so spot-go shows no commands to help with or
-	// complete.
-	rootCmd.CompletionOptions.DisableDefaultCmd = true
-	rootCmd.SetHelpCommand(&cobra.Command{Hidden: true})
 }

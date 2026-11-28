@@ -150,18 +150,24 @@ type (
 		Device       *struct {
 			ID             spotify.ID `json:"id"`
 			Name           string     `json:"name"`
+			Type           string     `json:"type"`
 			VolumePercent  *int       `json:"volume_percent"`
 			SupportsVolume *bool      `json:"supports_volume"`
 		} `json:"device"`
-		Item *playerItem `json:"item"`
+		// CurrentlyPlayingType is track, episode, ad or unknown.
+		CurrentlyPlayingType string      `json:"currently_playing_type"`
+		Item                 *playerItem `json:"item"`
 	}
 
 	playerItem struct {
+		// Type is track or episode.
+		Type       string      `json:"type"`
 		URI        spotify.URI `json:"uri"`
 		Name       string      `json:"name"`
 		DurationMs int         `json:"duration_ms"`
 		Artists    []named     `json:"artists"`
 		Album      *struct {
+			Name   string  `json:"name"`
 			Images []image `json:"images"`
 		} `json:"album"`
 		// Images are those of an episode.

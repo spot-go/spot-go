@@ -42,11 +42,33 @@ type (
 		result   ClientResponse
 	}
 
-	savingTokenSource struct {
-		mu          sync.Mutex
-		src         oauth2.TokenSource
-		accessToken string
-		save        func(*oauth2.Token) error
+	// sharedTokenSource gives the token of a login, and refreshes it once
+	// it expires. Other runs of spot-go can use the same login meanwhile,
+	// such as spot-go status while spot-go runs, or spot-go in the
+	// background. Spotify can give a new refresh token with a refresh, and
+	// then takes back the one before: a run that refreshed with a refresh
+	// token another run used already would fail, and could end the login. So
+	// the runs refresh one at a time, and each first takes the token another
+	// run saved since, when there is one.
+	sharedTokenSource struct {
+		mu sync.Mutex
+		// ctx ends the wait for the lock, and keeps a refresh from starting
+		// once it ended, as when a signal interrupts spot-go status. A
+		// refresh that started goes on: see newSessionClient.
+		ctx   context.Context
+		token *oauth2.Token
+		// clientID is the Client ID of the app the login is for.
+		clientID string
+		// refresh gets a new token with the refresh token of t.
+		refresh func(t *oauth2.Token) (*oauth2.Token, error)
+		// lock locks the login saved, until the function it returns runs, or
+		// fails once ctx ends.
+		lock func(ctx context.Context) (func(), error)
+		// saved reads the login saved, use takes the token another run
+		// saved, and save saves the token this run refreshed.
+		saved func() (*config.Auth, error)
+		use   func(*oauth2.Token)
+		save  func(*oauth2.Token) error
 	}
 )
 
@@ -67,7 +89,17 @@ const (
 	// exchangeTimeout is how long Spotify can take to give the token of a
 	// login.
 	exchangeTimeout = 30 * time.Second
+	// lockTimeout is how long a run of spot-go waits for another one to
+	// refresh the token of the login they share: longer than a refresh can
+	// take (refreshTimeout).
+	lockTimeout = 45 * time.Second
 )
+
+// refreshTimeout is how long a refresh of the token can take, at most, so a
+// run that refreshes, holding the lock of the login, doesn't keep the other
+// runs waiting for long, as when the network went away in the middle of the
+// refresh.
+var refreshTimeout = 30 * time.Second
 
 // DefaultClientID is the Client ID of spot-go's own Spotify app, which
 // spot-go logs in with when the user gives no Client ID. The app is in
@@ -110,6 +142,12 @@ var (
 
 	// saveAuth saves a new login.
 	saveAuth = config.SaveAuth
+	// The login spot-go saved, which the runs of spot-go share: see
+	// sharedTokenSource.
+	lockLogin = config.LockLogin
+	loadAuth  = config.SavedAuth
+	useToken  = config.UseToken
+	saveToken = config.SaveToken
 
 	//go:embed static/auth_success.html
 	authSuccessPage string
@@ -146,11 +184,20 @@ func ClientIDFromEnv() string {
 // spot-go saved, or "" when it saved none.
 func LoggedInClientID() string {
 	s := config.AppSettings
-	if s == nil || s.Auth == nil || s.Auth.Token == nil {
+	if s == nil {
 		return ""
 	}
-	if s.Auth.ClientID != "" {
-		return s.Auth.ClientID
+	return clientIDOf(s.Auth)
+}
+
+// clientIDOf returns the Client ID of the Spotify app of the login a, or ""
+// when a has no token.
+func clientIDOf(a *config.Auth) string {
+	if a == nil || a.Token == nil {
+		return ""
+	}
+	if a.ClientID != "" {
+		return a.ClientID
 	}
 	// spot-go saved its logins without their app before it logged in
 	// with other apps than its own.
@@ -253,6 +300,10 @@ func (a *Authorization) complete(end func() ClientResponse) bool {
 	return ran
 }
 
+// Login logs in with the login spot-go saved, and refreshes its token when
+// it expired, with the HTTP client of ctx, when it has one
+// (oauth2.HTTPClient). Once ctx ends, the client it returns refreshes the
+// token no more: see newSessionClient.
 func Login(ctx context.Context) ClientResponse {
 	s := config.AppSettings
 	if s == nil || s.NeedsAuthenticateWebSpotify(scopes) {
@@ -364,28 +415,79 @@ func completeAuth(w http.ResponseWriter, r *http.Request) {
 
 // newSessionClient is a client that refreshes the token t of the app of
 // cfg, with the HTTP client of ctx, when it has one (oauth2.HTTPClient),
-// and saves it. The timeout of that client stays on the refresh: Web API
-// requests end with their context.
+// within refreshTimeout, and saves it. The timeout of that client stays on
+// the refresh: Web API requests end with their context. Once ctx ends, the
+// client starts no refresh, but a refresh that started doesn't end with it:
+// Spotify may have given a new token, and taken back the one before, which
+// only the end of the refresh saves.
 func newSessionClient(ctx context.Context, cfg *oauth2.Config, t *oauth2.Token) *Client {
 	httpClient := cfg.Client(ctx, t)
 	httpClient.Timeout = 0
 	if transport, ok := httpClient.Transport.(*oauth2.Transport); ok {
-		transport.Source = &savingTokenSource{src: transport.Source, accessToken: t.AccessToken, save: config.SaveToken}
+		transport.Source = &sharedTokenSource{
+			ctx:      ctx,
+			token:    t,
+			clientID: cfg.ClientID,
+			refresh: func(t *oauth2.Token) (*oauth2.Token, error) {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+				defer cancel()
+				return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: t.RefreshToken}).Token()
+			},
+			lock:  func(ctx context.Context) (func(), error) { return lockLogin(ctx, lockTimeout) },
+			saved: func() (*config.Auth, error) { return loadAuth() },
+			use:   func(t *oauth2.Token) { useToken(t) },
+			save:  func(t *oauth2.Token) error { return saveToken(t) },
+		}
 	}
 	return NewClient(httpClient)
 }
 
-func (s *savingTokenSource) Token() (*oauth2.Token, error) {
-	t, err := s.src.Token()
+func (s *sharedTokenSource) Token() (*oauth2.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.token.Valid() {
+		return s.token, nil
+	}
+	unlock, err := s.lock(s.ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if t.AccessToken != s.accessToken {
-		s.accessToken = t.AccessToken
-		_ = s.save(t)
+	if t, ok := s.newerSaved(); ok {
+		// Another run refreshed the token: its refresh token is the one
+		// Spotify takes now.
+		s.token = t
+		s.use(t)
+		if t.Valid() {
+			return t, nil
+		}
 	}
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	t, err := s.refresh(s.token)
+	if err != nil {
+		return nil, err
+	}
+	s.token = t
+	_ = s.save(t)
 	return t, nil
+}
+
+// newerSaved returns the token another run of spot-go saved after it
+// refreshed the token of this login, when it did. A token of another app,
+// or an older one, as when this run failed to save its last one, doesn't
+// count.
+func (s *sharedTokenSource) newerSaved() (*oauth2.Token, bool) {
+	a, err := s.saved()
+	if err != nil || clientIDOf(a) != s.clientID {
+		return nil, false
+	}
+	t := a.Token
+	if t.RefreshToken == "" || t.AccessToken == s.token.AccessToken || !t.Expiry.After(s.token.Expiry) {
+		return nil, false
+	}
+	return t, true
 }

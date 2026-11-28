@@ -47,12 +47,30 @@ func TestClientIDFromEnv(t *testing.T) {
 	}
 }
 
-// withSettings makes s the settings spot-go loaded, for the test.
+// withSettings makes s the settings spot-go loaded, for the test, and
+// the login saved, which no other run of spot-go refreshes.
 func withSettings(t *testing.T, s *config.Settings) {
 	t.Helper()
 	old := config.AppSettings
+	oldLock, oldLoad, oldUse, oldSave := lockLogin, loadAuth, useToken, saveToken
 	config.AppSettings = s
-	t.Cleanup(func() { config.AppSettings = old })
+	lockLogin = func(context.Context, time.Duration) (func(), error) { return func() {}, nil }
+	loadAuth = func() (*config.Auth, error) {
+		if s == nil || s.Auth == nil {
+			return nil, nil
+		}
+		a := *s.Auth
+		return &a, nil
+	}
+	useToken = func(*oauth2.Token) { t.Error("took a token another run saved, with no other run") }
+	saveToken = func(token *oauth2.Token) error {
+		s.Auth.Token = token
+		return nil
+	}
+	t.Cleanup(func() {
+		config.AppSettings = old
+		lockLogin, loadAuth, useToken, saveToken = oldLock, oldLoad, oldUse, oldSave
+	})
 }
 
 func TestLoggedInClientID(t *testing.T) {
@@ -440,6 +458,33 @@ func TestLoginEnds(t *testing.T) {
 				t.Fatalf("Login() = %+v, want ErrNeedsAuth: %v", resp, c.ended)
 			}
 		})
+	}
+}
+
+func TestLoginStopsWaitingForTheLockOnceItsContextEnds(t *testing.T) {
+	forms := tokenServer(t, func(w http.ResponseWriter, form url.Values) { writeToken(w, "new", "refresh") })
+	token := &oauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Hour)}
+	withSettings(t, &config.Settings{Auth: &config.Auth{Token: token, Scopes: scopes, ClientID: ownClientID}})
+	// Another run holds the lock, as long as the wait goes on.
+	lockLogin = func(ctx context.Context, timeout time.Duration) (func(), error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, config.ErrLoginLocked
+		}
+	}
+	// As when a signal interrupts spot-go status.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	resp := Login(ctx)
+
+	if resp.Err == nil || !strings.Contains(resp.Err.Error(), context.Canceled.Error()) {
+		t.Fatalf("Login() = %+v, want it to stop waiting for the lock as its context ended", resp)
+	}
+	if len(*forms) != 0 {
+		t.Fatalf("refreshed with %v once interrupted", *forms)
 	}
 }
 

@@ -19,3 +19,6 @@
 
 # GoReleaser
 dist/
+
+# Shell completion scripts, which scripts/completions.sh writes for the release
+completions/
