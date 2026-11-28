@@ -222,6 +222,19 @@ func TestDeviceIDOfTheSoloistAnotherRunStarted(t *testing.T) {
 	if id := DeviceID(); id != "84680ce4-e21b-44ea-96eb-921b6f18fc63" {
 		t.Fatalf("DeviceID() = %q, want the one in the log of Soloist", id)
 	}
+	// As the player, the last device ID Soloist logged counts.
+	log, err := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = log.WriteString("2026-11-07 16:56:00.000: ready, device_name=spot-go@host device_id=621d8765-e503-4833-bbac-3795c43ae65f\n")
+	log.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := DeviceID(); id != "621d8765-e503-4833-bbac-3795c43ae65f" {
+		t.Fatalf("DeviceID() = %q, want the last one in the log of Soloist", id)
+	}
 
 	if err := os.WriteFile(logFile, nil, 0600); err != nil {
 		t.Fatal(err)

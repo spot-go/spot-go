@@ -11,7 +11,8 @@ device, Soloist itself pauses or resumes, at once.
 
 It prints nothing. It fails when Spotify plays on no device it can resume on.
 With -v, it then shows what Spotify plays, as status does, once Spotify
-reports it, within 10 seconds.
+reports the change, or after 10 seconds what Spotify reports then, with a
+warning.
 
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,

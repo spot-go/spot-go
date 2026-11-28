@@ -91,16 +91,19 @@ func playbackCommand(c *cobra.Command, change playbackChange) *cobra.Command {
 // Spotify plays is only a warning, so the command doesn't seem to fail the
 // change.
 func changePlayback(cmd *cobra.Command, change playbackChange, verbose bool) error {
-	own := changeOwnPlayback(cmd.Context(), change)
-	if own.done && !verbose {
-		return nil
+	own, err := changeOwnPlayback(cmd.Context(), change)
+	if err != nil || own.done && !verbose {
+		return err
 	}
 
 	// took reports whether the change took effect, or wasn't needed, and
 	// playing is then what it left.
 	took, playing := own.done, own.playing
-	var status spotify.Status
-	err := spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
+	var (
+		status   spotify.Status
+		reported bool
+	)
+	err = spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
 		if !took {
 			var (
 				sent bool
@@ -112,11 +115,12 @@ func changePlayback(cmd *cobra.Command, change playbackChange, verbose bool) err
 			}
 			took = true
 			if !verbose || !sent {
+				reported = true
 				return nil
 			}
 		}
 		var err error
-		status, err = settledStatus(ctx, client, playing)
+		status, reported, err = settledStatus(ctx, client, playing)
 		return err
 	})
 	switch {
@@ -128,24 +132,28 @@ func changePlayback(cmd *cobra.Command, change playbackChange, verbose bool) err
 	case !verbose:
 		return nil
 	}
+	if !reported {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: Spotify doesn't report the %s yet, so this is what it reported last\n", verb(playing))
+	}
 	return writeStatus(colorWriter(cmd.OutOrStdout(), os.Environ()), status)
 }
 
 // changeOwnPlayback makes the change on spot-go's own Soloist, on this
 // computer, when Spotify plays there. Otherwise, as when Spotify plays
-// elsewhere, or on nothing, or Soloist doesn't tell or fails the change, it
-// leaves the change to the Web API, which knows.
-func changeOwnPlayback(ctx context.Context, change playbackChange) ownChange {
+// elsewhere, or on nothing, or Soloist doesn't tell what it plays, or
+// doesn't answer the change in time, it leaves the change to the Web API,
+// which knows. It fails when Soloist fails the change.
+func changeOwnPlayback(ctx context.Context, change playbackChange) (ownChange, error) {
 	own := ownChange{change: change}
 	stateCtx, cancel := context.WithTimeout(ctx, ownTimeout)
 	state, err := ownSoloist.State(stateCtx)
 	cancel()
 	if errors.Is(err, soloist.ErrNotRunning) {
-		return own
+		return own, nil
 	}
 	own.runs = true
 	if err != nil || !state.Active || state.Status == soloist.Idle {
-		return own
+		return own, nil
 	}
 
 	playing := wantsPlaying(change, state.Playing())
@@ -156,18 +164,24 @@ func changeOwnPlayback(ctx context.Context, change playbackChange) ownChange {
 		if playing {
 			send = ownSoloist.Play
 		}
-		if send(ctx) != nil {
-			// Soloist may have taken it all the same, as when it answers
-			// late, so the Web API doesn't toggle, but plays or pauses.
+		err := send(ctx)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			// Soloist may take it all the same, late, so the Web API
+			// doesn't toggle, but plays or pauses.
 			own.change = pauseChange
 			if playing {
 				own.change = playChange
 			}
-			return own
+			return own, nil
+		case err != nil:
+			// Soloist didn't take it, which Spotify, as it reports
+			// Soloist a moment late, may not know.
+			return own, fmt.Errorf("fail to %s on spot-go's device: %w", verb(playing), err)
 		}
 	}
 	own.done, own.playing = true, playing
-	return own
+	return own, nil
 }
 
 // changeSpotifyPlayback makes the change through the Web API, on the device
@@ -225,10 +239,10 @@ func nothingPlays(s spotify.Status) bool {
 }
 
 // settledStatus is what Spotify plays once it reports the change, which
-// left it playing or not. When Spotify doesn't report it after settlePolls
-// asks, or fails to answer once it answered, it is what Spotify answered
-// last, with the change, which Spotify took.
-func settledStatus(ctx context.Context, client *spotify.Client, playing bool) (spotify.Status, error) {
+// left it playing or not, and true. When Spotify doesn't report it after
+// settlePolls asks, or fails to answer once it answered, it is what Spotify
+// answered last, and false.
+func settledStatus(ctx context.Context, client *spotify.Client, playing bool) (spotify.Status, bool, error) {
 	var status spotify.Status
 	for i := range settlePolls {
 		if i > 0 && wait(ctx, settleEvery) != nil {
@@ -236,17 +250,16 @@ func settledStatus(ctx context.Context, client *spotify.Client, playing bool) (s
 		}
 		s, err := client.Status(ctx)
 		if err != nil && i == 0 {
-			return s, err
+			return s, false, err
 		}
 		if err != nil {
 			break
 		}
 		if status = s; s.Playing == playing {
-			return s, nil
+			return s, true, nil
 		}
 	}
-	status.Playing = playing
-	return status, nil
+	return status, false, nil
 }
 
 // wantsPlaying reports whether change leaves Spotify playing, when it plays
