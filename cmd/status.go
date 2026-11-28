@@ -94,14 +94,25 @@ while spot-go runs too.`,
 				if statusAsJSON {
 					return writeStatusJSON(cmd.OutOrStdout(), status)
 				}
-				// The colors of the progress bar, as the terminal shows
-				// them, and none when the output isn't a terminal, or with
-				// NO_COLOR.
-				return writeStatus(colorprofile.NewWriter(cmd.OutOrStdout(), os.Environ()), status)
+				return writeStatus(colorWriter(cmd.OutOrStdout(), os.Environ()), status)
 			})
 		},
 	}
 )
+
+// colorWriter writes to w, in the environment env, the colors of the
+// progress bar as the terminal shows them, and none when w isn't a
+// terminal, or with NO_COLOR set to anything, as https://no-color.org asks:
+// colorprofile only takes the values strconv.ParseBool reads as true.
+func colorWriter(w io.Writer, env []string) *colorprofile.Writer {
+	cw := colorprofile.NewWriter(w, env)
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, "NO_COLOR="); ok && value != "" {
+			cw.Profile = min(cw.Profile, colorprofile.ASCII)
+		}
+	}
+	return cw
+}
 
 func init() {
 	statusCmd.Flags().BoolVar(&statusAsJSON, "json", false, "print the status as JSON")
@@ -223,12 +234,14 @@ func progressLine(played, duration time.Duration) string {
 		return clock(played)
 	}
 	played = min(played, duration)
-	return progressBar(float64(played)/float64(duration)) + " (" + clock(played) + " / " + clock(duration) + ")"
+	return progressBar(played, duration) + " (" + clock(played) + " / " + clock(duration) + ")"
 }
 
-// progressBar is a bar progressBarWidth columns wide, filled for percent,
-// from 0 to 1, in the green of the player, on the dark green of its bar.
-func progressBar(percent float64) string {
+// progressBar is a bar progressBarWidth columns wide, filled for played out
+// of duration in the green of the player, and the rest in the dark green of
+// the player's bar. As the player's bars, it fills a column once it played
+// all of it, so it is full only at the end. played is from 0 to duration.
+func progressBar(played, duration time.Duration) string {
 	bar := progress.New(
 		progress.WithWidth(progressBarWidth),
 		progress.WithoutPercentage(),
@@ -236,7 +249,9 @@ func progressBar(percent float64) string {
 		progress.WithColors(styles.LipglossColorForegroundGreenSpotify),
 	)
 	bar.EmptyColor = styles.LipglossColorDarkGreen
-	return bar.ViewAs(percent)
+	// Whole columns, which Bubbles would round to the nearest one.
+	columns := progressBarWidth * int64(played) / int64(duration)
+	return bar.ViewAs(float64(columns) / progressBarWidth)
 }
 
 // clock is d as minutes and seconds, such as 3:05, or with hours, such as

@@ -217,10 +217,11 @@ func TestProgressLine(t *testing.T) {
 		want             string
 	}{
 		{"start", 0, 40 * time.Second, "░░░░░░░░░░░░░░░░░░░░ (0:00 / 0:40)"},
-		{"half a column", time.Second, 40 * time.Second, "█░░░░░░░░░░░░░░░░░░░ (0:01 / 0:40)"},
-		{"less than half a column", 900 * time.Millisecond, 40 * time.Second, "░░░░░░░░░░░░░░░░░░░░ (0:00 / 0:40)"},
+		{"half a column", time.Second, 40 * time.Second, "░░░░░░░░░░░░░░░░░░░░ (0:01 / 0:40)"},
 		{"a column", 2 * time.Second, 40 * time.Second, "█░░░░░░░░░░░░░░░░░░░ (0:02 / 0:40)"},
 		{"half", 20 * time.Second, 40 * time.Second, "██████████░░░░░░░░░░ (0:20 / 0:40)"},
+		// Full only at the end, as the player's bars.
+		{"almost the end", 39 * time.Second, 40 * time.Second, "███████████████████░ (0:39 / 0:40)"},
 		{"end", 40 * time.Second, 40 * time.Second, "████████████████████ (0:40 / 0:40)"},
 		// Spotify can report a song further than its end, as it ends.
 		{"past the end", 3 * time.Minute, 2 * time.Minute, "████████████████████ (2:00 / 2:00)"},
@@ -251,12 +252,17 @@ func TestWriteStatusColorsTheBarOnlyOnATerminal(t *testing.T) {
 	}{
 		{"terminal", terminal, true},
 		{"NO_COLOR", append(terminal, "NO_COLOR=1"), false},
+		// https://no-color.org: set to anything.
+		{"NO_COLOR=yes", append(terminal, "NO_COLOR=yes"), false},
+		{"NO_COLOR=0", append(terminal, "NO_COLOR=0"), false},
+		{"NO_COLOR empty", append(terminal, "NO_COLOR="), true},
+		{"NO_COLOR with CLICOLOR_FORCE", []string{"TERM=xterm-256color", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "NO_COLOR=1"}, false},
 		{"not a terminal", []string{"TERM=xterm-256color", "COLORTERM=truecolor"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var b bytes.Buffer
-			if err := writeStatus(colorprofile.NewWriter(&b, tt.env), status); err != nil {
+			if err := writeStatus(colorWriter(&b, tt.env), status); err != nil {
 				t.Fatal(err)
 			}
 			got := b.String()
