@@ -18,7 +18,7 @@ func useTempFolder(t *testing.T) string {
 		t.Fatal(err)
 	}
 
-	oldFolder, oldBinary, oldKey, oldVolume, oldData, oldLog, oldPid := Folder, binaryFile, apiKeyFile, volumeFile, dataDir, logFile, pidFile
+	oldFolder, oldBinary, oldKey, oldVolume, oldData, oldLog, oldPid, oldLock := Folder, binaryFile, apiKeyFile, volumeFile, dataDir, logFile, pidFile, startLock
 	Folder = dir
 	binaryFile = filepath.Join(dir, "soloist")
 	apiKeyFile = filepath.Join(dir, "api-key")
@@ -26,11 +26,12 @@ func useTempFolder(t *testing.T) string {
 	dataDir = filepath.Join(dir, "data")
 	logFile = filepath.Join(dir, "soloist.log")
 	pidFile = filepath.Join(dir, "soloist.pid")
+	startLock = filepath.Join(dir, "soloist.lock")
 	t.Cleanup(func() {
 		Stop()
 		// A Soloist a test left playing.
 		killStale()
-		Folder, binaryFile, apiKeyFile, volumeFile, dataDir, logFile, pidFile = oldFolder, oldBinary, oldKey, oldVolume, oldData, oldLog, oldPid
+		Folder, binaryFile, apiKeyFile, volumeFile, dataDir, logFile, pidFile, startLock = oldFolder, oldBinary, oldKey, oldVolume, oldData, oldLog, oldPid, oldLock
 	})
 	return dir
 }

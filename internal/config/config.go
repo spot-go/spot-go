@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/kirsle/configdir"
@@ -35,10 +34,6 @@ type (
 
 const (
 	appName = "spot-go"
-
-	// lockEvery is how often LockLogin tries again while another run of
-	// spot-go holds the lock.
-	lockEvery = 20 * time.Millisecond
 )
 
 var (
@@ -195,35 +190,14 @@ var ErrLoginLocked = errors.New("another spot-go is refreshing the Spotify login
 // another run to unlock it, or until ctx ends. A run that ends, even when it
 // crashes, unlocks it.
 func LockLogin(ctx context.Context, timeout time.Duration) (func(), error) {
-	f, err := os.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("fail to open the login lock: %w", err)
+	unlock, err := path.Lock(ctx, lockFile, timeout)
+	switch {
+	case errors.Is(err, path.ErrLocked):
+		return nil, ErrLoginLocked
+	case err != nil && ctx.Err() == nil:
+		return nil, fmt.Errorf("fail to lock the login: %w", err)
 	}
-	deadline := time.Now().Add(timeout)
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			f.Close()
-			return nil, fmt.Errorf("fail to lock the login: %w", err)
-		}
-		if !time.Now().Before(deadline) {
-			f.Close()
-			return nil, ErrLoginLocked
-		}
-		select {
-		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
-		case <-time.After(lockEvery):
-		}
-	}
-	return func() {
-		// Closing the file unlocks it.
-		f.Close()
-	}, nil
+	return unlock, err
 }
 
 func (s *Settings) save() error {

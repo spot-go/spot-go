@@ -17,6 +17,7 @@ import (
 
 	"github.com/spot-go/spot-go/internal/command"
 	"github.com/spot-go/spot-go/internal/config"
+	"github.com/spot-go/spot-go/internal/path"
 )
 
 const (
@@ -39,6 +40,9 @@ var (
 	// pidFile has the process ID of the Soloist spot-go started last, so the
 	// next run of spot-go can find it when it was left playing.
 	pidFile = filepath.Join(Folder, "soloist.pid")
+	// startLock is locked while a run of spot-go starts Soloist: see
+	// lockStart.
+	startLock = filepath.Join(Folder, "soloist.lock")
 
 	ErrNoAPIKey      = errors.New("no Soloist API key")
 	ErrInvalidAPIKey = errors.New("Spotify rejected the Soloist API key")
@@ -50,6 +54,17 @@ var (
 	// connected to the Spotify account, which spot-go shows how to do as it
 	// starts.
 	ErrNeedsPairing = errors.New("Soloist waits to be connected to your Spotify account")
+	// ErrRunning is why Launch fails when another run of spot-go started
+	// Soloist since the command found none running.
+	ErrRunning = errors.New("another run of spot-go started Soloist")
+	// ErrStarting is why a start of Soloist fails when another run of
+	// spot-go held the lock of the start all the time it waited.
+	ErrStarting = errors.New("another run of spot-go is starting Soloist")
+
+	// startLockTimeout is how long a run of spot-go waits for another one to
+	// start Soloist: for a command, such as play, that is until Soloist logs
+	// in and plays.
+	startLockTimeout = 2 * time.Minute
 
 	startMu sync.Mutex
 	mu      sync.Mutex
@@ -111,20 +126,28 @@ func SaveAPIKey(key string) error {
 // Soloist that runs with spot-go's data folder, such as one an earlier run of
 // spot-go left playing.
 func Login(onPairing func()) LoginResponse {
-	return login(context.Background(), onPairing)
-}
-
-// login is Login, but it starts no Soloist once ctx ended.
-func login(ctx context.Context, onPairing func()) LoginResponse {
-	key, err := APIKey()
+	unlock, err := lockStart(context.Background())
 	if err != nil {
 		return LoginResponse{err}
 	}
-	if _, err := CheckBinary(); err != nil {
-		return LoginResponse{err}
-	}
+	return login(context.Background(), onPairing, unlock)
+}
 
-	p, err := start(ctx, key)
+// login is Login, for a run of spot-go that locked the start of Soloist: it
+// calls unlock, when not nil, once it started Soloist, or failed to. It
+// starts no Soloist once ctx ended.
+func login(ctx context.Context, onPairing func(), unlock func()) LoginResponse {
+	key, err := APIKey()
+	if err == nil {
+		_, err = CheckBinary()
+	}
+	var p *process
+	if err == nil {
+		p, err = start(ctx, key)
+	}
+	if unlock != nil {
+		unlock()
+	}
 	if err != nil {
 		return LoginResponse{err}
 	}
@@ -140,43 +163,68 @@ func login(ctx context.Context, onPairing func()) LoginResponse {
 
 // Resume uses the Soloist an earlier run of spot-go left playing, when there
 // is one, so what it plays goes on. Otherwise, or when that Soloist doesn't
-// log in, it starts Soloist like Login.
+// log in, it starts Soloist like Login. While a command of spot-go, such as
+// play, starts Soloist, Resume waits for it, and then uses that Soloist.
 func Resume(onPairing func()) LoginResponse {
 	if _, err := APIKey(); err != nil {
 		return LoginResponse{err}
 	}
 
-	if p := adopt(); p != nil {
-		err := p.waitLoggedIn(loginTimeout, onPairing)
-		if err == nil || errors.Is(err, ErrStopped) {
-			return LoginResponse{err}
-		}
-		if !release(p) {
-			// spot-go stopped or left it meanwhile, so it isn't the one to
-			// start another.
-			return LoginResponse{ErrStopped}
-		}
-		stopProcess(p)
+	unlock, err := lockStart(context.Background())
+	if err != nil {
+		return LoginResponse{err}
 	}
+	p := adopt()
+	if p == nil {
+		// None was left playing: this run starts one before another run
+		// can.
+		return login(context.Background(), onPairing, unlock)
+	}
+	unlock()
+
+	err = p.waitLoggedIn(loginTimeout, onPairing)
+	if err == nil || errors.Is(err, ErrStopped) {
+		return LoginResponse{err}
+	}
+	if !release(p) {
+		// spot-go stopped or left it meanwhile, so it isn't the one to
+		// start another.
+		return LoginResponse{ErrStopped}
+	}
+	stopProcess(p)
 	return Login(onPairing)
 }
 
 // Launch starts Soloist for a command of spot-go, such as play, as spot-go
-// does as it starts, and returns its device ID once it logged in. Unlike
-// Login, it doesn't wait for Soloist to be connected to the Spotify account,
-// as only spot-go shows how: it then stops Soloist, and fails with
-// ErrNeedsPairing. It fails with ErrNotSetUp when spot-go never set Soloist
-// up, and stops Soloist when ctx ends before it logged in. Like Login, it
-// first stops any Soloist that runs with spot-go's data folder, so the
-// command launches it only when none runs.
-func Launch(ctx context.Context) (string, error) {
+// does as it starts, with the build spot-go downloaded last, and calls use
+// with its device ID once it logged in. When use fails, Launch stops
+// Soloist, and returns why use failed. Unlike Login, it doesn't wait for
+// Soloist to be connected to the Spotify account, as only spot-go shows
+// how: it then stops Soloist, and fails with ErrNeedsPairing. It fails with
+// ErrNotSetUp when spot-go never set Soloist up, and stops Soloist when ctx
+// ends before it logged in.
+//
+// Another run of spot-go neither starts Soloist nor uses the one Launch
+// starts until use returns, so use can leave Soloist playing for the runs
+// after it. When another run started Soloist since the command found none
+// running, Launch fails with ErrRunning, and leaves that one alone.
+func Launch(ctx context.Context, use func(device string) error) error {
 	if !HasAPIKey() {
-		return "", ErrNotSetUp
+		return ErrNotSetUp
 	}
 	if _, err := CheckBinary(); errors.Is(err, ErrNotInstalled) {
-		return "", ErrNotSetUp
+		return ErrNotSetUp
 	} else if err != nil {
-		return "", err
+		return err
+	}
+
+	unlock, err := lockStart(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, ok := LeftRunning(); ok {
+		return ErrRunning
 	}
 
 	// login calls onPairing as it waits, so pairing needs no lock.
@@ -187,25 +235,44 @@ func Launch(ctx context.Context) (string, error) {
 	resp := login(ctx, func() {
 		pairing = true
 		Stop()
-	})
+	}, nil)
 	if !stop() {
 		// Stop ran, or runs: Launch returns once it stopped Soloist.
 		Stop()
-		return "", ctx.Err()
+		return ctx.Err()
 	}
 	switch {
 	case pairing:
-		return "", ErrNeedsPairing
+		return ErrNeedsPairing
 	case resp.Err != nil:
-		return "", resp.Err
+		return resp.Err
 	}
 
 	id := DeviceID()
 	if id == "" {
 		Stop()
-		return "", errors.New("Soloist didn't tell its device ID")
+		return errors.New("Soloist didn't tell its device ID")
 	}
-	return id, nil
+	if err := use(id); err != nil {
+		Stop()
+		return err
+	}
+	return nil
+}
+
+// lockStart locks the start of Soloist across the runs of spot-go until the
+// function it returns runs, so one run doesn't stop, nor use, the Soloist
+// another run starts, nor start a second one. It waits up to
+// startLockTimeout for another run to unlock it, or until ctx ends.
+func lockStart(ctx context.Context) (func(), error) {
+	unlock, err := path.Lock(ctx, startLock, startLockTimeout)
+	switch {
+	case errors.Is(err, path.ErrLocked):
+		return nil, ErrStarting
+	case err != nil && ctx.Err() == nil:
+		return nil, fmt.Errorf("fail to lock the start of Soloist: %w", err)
+	}
+	return unlock, err
 }
 
 // LeftPlaying reports whether a Soloist an earlier run of spot-go left

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/spot-go/spot-go/internal/background"
 	"github.com/spot-go/spot-go/internal/program"
 	"github.com/spot-go/spot-go/internal/soloist"
 	"github.com/spot-go/spot-go/internal/ui/components/filedownloader"
@@ -45,7 +46,14 @@ func (m Model) soloistStartupLogin() tea.Msg {
 }
 
 func (m Model) soloistResume() tea.Msg {
-	return soloist.Resume(pairingNeeded)
+	resp := soloist.Resume(pairingNeeded)
+	if soloist.Adopted() {
+		// A command, such as spot-go play, may have left it playing since
+		// spot-go started, with spot-go in the background, which spot-go
+		// stopped as it started: the player takes over the media keys.
+		background.Stop()
+	}
+	return resp
 }
 
 func (m Model) soloistLogin() tea.Msg {

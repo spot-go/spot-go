@@ -1,9 +1,12 @@
 package path
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestWriteFile(t *testing.T) {
@@ -82,4 +85,32 @@ func TestWriteFileKeepsSymlink(t *testing.T) {
 	if err != nil || string(b) != "new" {
 		t.Fatalf("linked file = %q, %v, want new", b, err)
 	}
+}
+
+func TestLockLetsOneProgramHoldIt(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "x.lock")
+	unlock, err := Lock(context.Background(), name, time.Second)
+	if err != nil {
+		t.Fatalf("Lock() = %v", err)
+	}
+	if info, err := os.Stat(name); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("Lock() made %v, %v, want a file only its owner can open", info.Mode(), err)
+	}
+	// Another program, or another Lock in this one, opens the file on its
+	// own.
+	if _, err := Lock(context.Background(), name, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("Lock() while locked = %v, want %v", err, ErrLocked)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := Lock(ctx, name, time.Minute); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Lock() while locked, until its context ends = %v, want %v", err, context.DeadlineExceeded)
+	}
+
+	unlock()
+	unlock, err = Lock(context.Background(), name, time.Second)
+	if err != nil {
+		t.Fatalf("Lock() once unlocked = %v", err)
+	}
+	unlock()
 }
