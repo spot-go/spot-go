@@ -142,6 +142,8 @@ const (
 	// no dash.
 	likedSongsID = libspotify.ID("liked-songs")
 	likedSongs   = "Liked Songs"
+	// untitled names a playlist Spotify sends with an empty name.
+	untitled = "Untitled"
 	// maxLikedSongsPlayed is how many songs spot-go sends to Spotify when
 	// it can't play Liked Songs as a context. The Web API rejects a long
 	// list as too large: 850 songs already fail.
@@ -156,6 +158,23 @@ const (
 	recentlyPlayedTimeout = 3 * time.Second
 	pollSlack             = time.Second
 )
+
+// playlistTitle is the name spot-go shows for a playlist. Spotify sends an
+// empty name for some playlists, such as one whose title Spotify removed
+// after someone reported it, and their page on open.spotify.com has no
+// title either, so there is no name to show. spot-go calls such a playlist
+// "Untitled by <owner>": the owner is what tells two of them apart, and the
+// short prefix leaves room for it in the narrow list of playlists. Without
+// an owner, or where the owner has a column of its own, it is "Untitled".
+func playlistTitle(name, owner string) string {
+	switch {
+	case strings.TrimSpace(name) != "":
+		return name
+	case owner != "":
+		return untitled + " by " + owner
+	}
+	return untitled
+}
 
 func (i item) Title() string       { return i.title }
 func (i item) Description() string { return i.desc }
@@ -229,15 +248,8 @@ func (p playlistModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			items = append(items, liked)
 		}
 		for i, pl := range msg.playlists {
-			title := pl.Name
-			if title == "" {
-				title = string(pl.ID)
-			}
-			owner := pl.Owner.DisplayName
-			if owner == "" {
-				owner = pl.Owner.ID
-			}
-			items = append(items, item{title: title, desc: pl.Description, owner: owner, id: pl.ID, uri: pl.URI, index: i})
+			owner := cmp.Or(pl.Owner.DisplayName, pl.Owner.ID)
+			items = append(items, item{title: playlistTitle(pl.Name, owner), desc: pl.Description, owner: owner, id: pl.ID, uri: pl.URI, index: i})
 			uris = append(uris, pl.URI)
 		}
 		p.history.Sync(uris, time.Now())

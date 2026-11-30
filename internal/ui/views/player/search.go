@@ -244,7 +244,9 @@ func searchItems(kind spotify.SearchType, r spotify.SearchResults) []list.Item {
 		}
 	case spotify.SearchPlaylists:
 		for _, p := range r.Playlists {
-			items = append(items, searchItem{kind: kind, id: p.ID, uri: p.URI, name: p.Name, artist: p.Owner, detail: p.Owner, playable: true})
+			// The owner has a column of its own, and the heading of an
+			// untitled playlist reads "Untitled by <owner>".
+			items = append(items, searchItem{kind: kind, id: p.ID, uri: p.URI, name: playlistTitle(p.Name, ""), artist: p.Owner, detail: p.Owner, playable: true})
 		}
 	case spotify.SearchShows:
 		for _, sh := range r.Shows {

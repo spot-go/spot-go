@@ -460,6 +460,45 @@ func TestCreatorFallsBackToTheOwnerID(t *testing.T) {
 	h.wantOrder("Creator", "Samba", "Jazz", "Rock")
 }
 
+func TestUntitledPlaylistsAreNamedAfterTheirOwner(t *testing.T) {
+	api := newFakeAPI()
+	api.songs["0untitledplaylist00001"] = api.songs["p0"]
+	h := newHarnessWith(t, api, 120, 40)
+
+	// Spotify sends an empty name for some playlists, and gives an owner
+	// without a display name its ID as display name.
+	h.send(playlistsLoaded{playlists: []libspotify.SimplePlaylist{
+		{ID: "p9", URI: "spotify:playlist:p9", Name: "Samba", Owner: libspotify.User{DisplayName: "Ana"}},
+		{ID: "0untitledplaylist00001", URI: "spotify:playlist:0untitledplaylist00001", Owner: libspotify.User{ID: "nina3440", DisplayName: "nina3440"}},
+		{ID: "p1", URI: "spotify:playlist:p1", Name: " ", Owner: libspotify.User{ID: "bia"}},
+		{ID: "p4", URI: "spotify:playlist:p4", Owner: libspotify.User{ID: "31l77fd3m3rftmb3bb2bysbx3nli", DisplayName: "Clara"}},
+		{ID: "p2", URI: "spotify:playlist:p2"},
+	}})
+	h.send(key("s"))
+	h.send(keys("up", "up", "up", "up")...)
+
+	h.wantOrder("Alphabetical", "Samba", "Untitled", "Untitled by bia", "Untitled by Clara", "Untitled by nina3440")
+	if got := h.selected(); got != "Samba" {
+		t.Fatalf("selected = %q, want Samba", got)
+	}
+	// The list of playlists is a fifth of the window: the owner still fits.
+	h.wantView("Untitled by bia ", "Untitled by Clara ", "Untitled by nina3440 ")
+	if v := h.view(); strings.Contains(v, "0untitledplaylist00001") || strings.Contains(v, "31l77fd3m3rftmb3bb2bysbx3nli") {
+		t.Fatalf("view shows a playlist or owner ID:\n%s", v)
+	}
+
+	h.send(keys("down", "down", "down", "down")...)
+
+	if got := h.selected(); got != "Untitled by nina3440" {
+		t.Fatalf("selected = %q, want the untitled playlist of nina3440", got)
+	}
+	h.wantView("Untitled by nina3440", "Back in Black")
+
+	h.send(keys("/", "n", "i", "n", "a", "enter")...)
+
+	h.wantOrder("Alphabetical", "Untitled by nina3440")
+}
+
 func TestOrderLabelStaysOnTheFirstRow(t *testing.T) {
 	h := newHarness(t, 1, 24)
 	minWidth := lipgloss.Width(h.player().tabRow())
