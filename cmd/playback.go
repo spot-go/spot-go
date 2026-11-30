@@ -106,11 +106,19 @@ var (
 	listAsks  = 41
 	listTries = 3
 
+	// playEvery is how often a play asks the Soloist it started whether it
+	// plays, once Spotify took the play, and playPolls how many times at
+	// most: that is 5 seconds.
+	playEvery = 200 * time.Millisecond
+	playPolls = 26
+
 	// ownSoloist, ownDevice and ownStart are spot-go's own Soloist, its
-	// device ID and what starts it, which the tests fake.
+	// device ID and what starts it, and waitStart is soloist.WaitStart,
+	// which the tests fake.
 	ownSoloist ownPlayer  = soloist.Control{}
 	ownDevice             = soloist.DeviceID
 	ownStart   ownStarter = soloistStarter{}
+	waitStart             = soloist.WaitStart
 	// spotifyRun is withSpotify, which the tests fake, with no timeout of
 	// its own: each step of a change has one, and Soloist takes longer to
 	// start than Spotify to answer.
@@ -161,6 +169,11 @@ func changePlayback(cmd *cobra.Command, change playbackChange, verbose bool) err
 }
 
 func changePlaybackOnce(cmd *cobra.Command, change playbackChange, verbose bool) error {
+	// While another run, such as a play a moment before, starts spot-go's
+	// own Soloist, the change waits for it, and then goes to that Soloist.
+	if err := waitStart(cmd.Context()); err != nil {
+		return fmt.Errorf("fail to wait for Soloist: %w", err)
+	}
 	own, err := changeOwnPlayback(cmd.Context(), change)
 	if err != nil || own.done && !verbose {
 		return err
@@ -345,17 +358,37 @@ func playOnNewSoloist(ctx context.Context, client *spotify.Client) (left error, 
 }
 
 // playOn resumes what Spotify played last on id, the device of the Soloist
-// spot-go started, once Spotify lists it.
+// spot-go started, once Spotify lists it, and waits for that Soloist to
+// play: see waitPlaying.
 func playOn(ctx context.Context, client *spotify.Client, id string) error {
 	if err := waitListed(ctx, client, id); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	askCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	if err := client.ResumePlayback(ctx, libspotify.ID(id)); err != nil {
+	if err := client.ResumePlayback(askCtx, libspotify.ID(id)); err != nil {
 		return fmt.Errorf("fail to play: %w", err)
 	}
+	waitPlaying(ctx)
 	return nil
+}
+
+// waitPlaying waits, for playPolls asks at most, for spot-go's own Soloist
+// to tell it plays, as Spotify took the play a moment before: a command that
+// waited for this one, such as a second toggle, then finds it playing, and
+// pauses it. Once it waited that long, the play goes on all the same.
+func waitPlaying(ctx context.Context) {
+	for i := range playPolls {
+		if i > 0 && wait(ctx, playEvery) != nil {
+			return
+		}
+		stateCtx, cancel := context.WithTimeout(ctx, ownTimeout)
+		state, err := ownSoloist.State(stateCtx)
+		cancel()
+		if err == nil && state.Active && state.Playing() {
+			return
+		}
+	}
 }
 
 // waitListed waits for Spotify to list id, the device of the Soloist spot-go

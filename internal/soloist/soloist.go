@@ -260,6 +260,24 @@ func Launch(ctx context.Context, use func(device string) error) error {
 	return nil
 }
 
+// WaitStart waits for another run of spot-go, such as another play, that
+// starts Soloist for a command, to be done with it, so a command that comes
+// next, such as a second toggle, finds that Soloist playing. It waits until
+// ctx ends, or for startLockTimeout, and at once when spot-go never set
+// Soloist up.
+func WaitStart(ctx context.Context) error {
+	if !path.Exists(Folder) {
+		// No run of spot-go starts Soloist without its folder.
+		return nil
+	}
+	unlock, err := lockStart(ctx)
+	if err != nil {
+		return err
+	}
+	unlock()
+	return nil
+}
+
 // lockStart locks the start of Soloist across the runs of spot-go until the
 // function it returns runs, so one run doesn't stop, nor use, the Soloist
 // another run starts, nor start a second one. It waits up to

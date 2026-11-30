@@ -335,3 +335,51 @@ exec sleep 60
 		wantStopped(t, pidOut)
 	})
 }
+
+func TestWaitStartWaitsForACommandStartingSoloist(t *testing.T) {
+	useTempFolder(t)
+	if err := WaitStart(context.Background()); err != nil {
+		t.Fatalf("WaitStart() with no start going on = %v", err)
+	}
+
+	// Another run of spot-go, such as a play a moment before, starts
+	// Soloist.
+	unlock, err := path.Lock(context.Background(), startLock, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := WaitStart(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitStart() while another run starts Soloist = %v, want %v", err, context.DeadlineExceeded)
+	}
+
+	waited := make(chan error, 1)
+	go func() { waited <- WaitStart(context.Background()) }()
+	time.Sleep(50 * time.Millisecond)
+	unlock()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("WaitStart() once the other run was done = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitStart() didn't return once the other run was done")
+	}
+	// It leaves the start unlocked.
+	wantLocked(t, false)
+}
+
+func TestWaitStartWithoutSetup(t *testing.T) {
+	dir := useTempFolder(t)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := WaitStart(context.Background()); err != nil {
+		t.Fatalf("WaitStart() without Soloist's folder = %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("WaitStart() made Soloist's folder: %v", err)
+	}
+}
