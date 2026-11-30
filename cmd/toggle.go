@@ -9,10 +9,10 @@ var toggleCmd = playbackCommand(&cobra.Command{
 the player: see spot-go help pause and spot-go help play. On spot-go's own
 device, Soloist itself pauses or resumes, at once.
 
-It prints nothing. It fails when Spotify plays on no device it can resume on.
-With -v, it then shows what Spotify plays, as status does, once Spotify
-reports the change, or after 10 seconds what Spotify reports then, with a
-warning.
+It prints nothing. When Spotify plays on no device, it plays as play does,
+and fails when play does. With -v, it then shows what Spotify plays, as
+status does, once Spotify reports the change, or after 10 seconds what
+Spotify reports then, with a warning.
 
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,

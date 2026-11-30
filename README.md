@@ -167,11 +167,11 @@ When spot-go isn't logged in, or needs you to log in again, the command says so 
 
 ### play, pause and toggle
 
-`spot-go play` resumes what Spotify plays, on the device it was paused on, and `spot-go pause` pauses it, on any device. `spot-go toggle` pauses it, or resumes it when it is paused, as `space` does in the player, so it suits a keyboard shortcut. When Spotify plays on no device, as a while after a pause, `play` and `toggle` resume on spot-go's device, while spot-go runs on this computer or plays in the background, as `space` does.
+`spot-go play` resumes what Spotify plays, on the device it was paused on, and `spot-go pause` pauses it, on any device. `spot-go toggle` pauses it, or resumes it when it is paused, as `space` does in the player, so it suits a keyboard shortcut. When Spotify plays on no device, as a while after a pause, `play` and `toggle` resume on spot-go's device, as `space` does: on the Soloist spot-go runs on this computer, or plays in the background, or else on one they start, as spot-go does as it starts. That Soloist keeps playing once they end, with [spot-go in the background](#media-keys-after-quitting) on it, as when you quit spot-go and keep the music playing, and the next time spot-go opens the player, it goes on with it. Starting Soloist takes a few seconds, as it waits for Spotify to list it among your devices.
 
 On spot-go's device, the commands go through Soloist itself, with `soloist ctl`, so the music pauses or resumes at once, and without the Web API. On other devices, such as a phone or the Spotify app, they go through the Spotify Web API, and so they do when Soloist has nothing to play, or doesn't answer within 3 seconds. The player shows the change the next time it asks Spotify what plays, within 5 seconds, and so do Now Playing and the media controls of spot-go in the background, within 15 seconds while paused.
 
-They print nothing, and do nothing when Spotify already plays, for `play`, or is paused, for `pause`. `pause` fails when nothing is playing, as when Spotify plays on no device, and `play` and `toggle` fail when Spotify plays on no device they can resume on. They say why on standard error, and exit with status 1:
+They print nothing, and do nothing when Spotify already plays, for `play`, or is paused, for `pause`. `pause` fails when nothing is playing, as when Spotify plays on no device, and `play` and `toggle` fail when Spotify plays on no device and they can't start Soloist, as before you set it up with spot-go, or while it waits to be connected to your Spotify account. They say why on standard error, and exit with status 1:
 
 ```
 $ spot-go pause
@@ -281,7 +281,7 @@ Soloist writes what it does to `soloist.log` next to its binary, in spot-go's co
 
 ### Media keys after quitting
 
-Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, spot-go runs again in the background, with no window, as `spot-go background`, and keeps doing that:
+Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` started it, spot-go runs again in the background, with no window, as `spot-go background`, and keeps doing that:
 
 - Now Playing on macOS, and the MPRIS player on Linux, show what Spotify plays, on any device, as while spot-go runs. spot-go checks it every 5 seconds while it plays, and every 15 seconds while it is paused, or less often while it can't reach Spotify.
 - The play/pause, next and previous keys, and the Now Playing controls, control Spotify on the device it plays on, as while spot-go runs. When Spotify has no active device, as a while after a pause, play resumes on Soloist.

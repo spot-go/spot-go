@@ -44,6 +44,13 @@ var (
 // refresh does, and saved the new token. It ends of the signal, as if it
 // didn't catch it, so a shell that runs it in a loop stops the loop too.
 func withSpotify(cmd *cobra.Command, run func(context.Context, *spotify.Client) error) error {
+	return withSpotifyFor(cmd, requestTimeout, run)
+}
+
+// withSpotifyFor is withSpotify, but the context of run ends after timeout
+// instead, or, when timeout is 0, only once a signal interrupts the command:
+// for a command that gives each of its steps a timeout of its own.
+func withSpotifyFor(cmd *cobra.Command, timeout time.Duration, run func(context.Context, *spotify.Client) error) error {
 	sig, err := interruptible(cmd.Context(), func(ctx context.Context) error {
 		if err := config.Read(); errors.Is(err, config.ErrNoSettings) {
 			return errLoggedOut
@@ -57,8 +64,11 @@ func withSpotify(cmd *cobra.Command, run func(context.Context, *spotify.Client) 
 		if resp.Err != nil {
 			return resp.Err
 		}
-		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-		defer cancel()
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
 		return run(ctx, resp.Client)
 	})
 	if sig != nil {

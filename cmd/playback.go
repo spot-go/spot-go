@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -38,6 +39,41 @@ type (
 		// computer, where a play goes when Spotify plays on no device.
 		runs bool
 	}
+
+	// spotifyChange is what changeSpotifyPlayback did.
+	spotifyChange struct {
+		// status is what Spotify played before the change, and playing
+		// whether the change leaves it playing.
+		status  spotify.Status
+		playing bool
+		// sent is true when it sent the change, which it doesn't when
+		// Spotify already plays, or is paused, as asked.
+		sent bool
+		// left is why spot-go couldn't start in the background on the
+		// Soloist it started for the play, if it did: see playOnNewSoloist.
+		left error
+	}
+
+	// ownStarter starts spot-go's own Soloist, on this computer, for a play
+	// while Spotify plays on no device and that Soloist doesn't run, as
+	// spot-go does as it starts: see playOnNewSoloist.
+	ownStarter interface {
+		// Launch starts Soloist and returns its device ID once it logged
+		// in: see soloist.Launch.
+		Launch(context.Context) (string, error)
+		// Err is why Soloist stopped, or nil while it runs.
+		Err() error
+		// Leave leaves Soloist playing once the command ends, with spot-go
+		// in the background on it, as the player does when it quits and
+		// keeps the music playing. The error is why spot-go couldn't start
+		// in the background.
+		Leave() error
+		// Stop stops Soloist.
+		Stop()
+	}
+
+	// soloistStarter is the ownStarter of spot-go's own Soloist.
+	soloistStarter struct{}
 )
 
 const (
@@ -49,6 +85,8 @@ const (
 var (
 	errNothingPlaying = errors.New("nothing is playing")
 	errNoDevice       = errors.New("Spotify plays on no device: play something with spot-go or a Spotify app first")
+	errNotSetUp       = errors.New("Spotify plays on no device, and Soloist isn't set up to play on this computer: run spot-go to set it up, or play something on a Spotify app first")
+	errOwnNotListed   = errors.New("Soloist started, but it didn't show up in your Spotify devices")
 
 	// ownTimeout is how long a command waits for each answer of spot-go's
 	// own Soloist, which runs on this computer and answers at once.
@@ -61,12 +99,32 @@ var (
 	settleEvery = 500 * time.Millisecond
 	settlePolls = 21
 
-	// ownSoloist, ownDevice and spotifyRun are spot-go's own Soloist, its
-	// device ID and withSpotify, which the tests fake.
-	ownSoloist ownPlayer = soloist.Control{}
-	ownDevice            = soloist.DeviceID
-	spotifyRun           = withSpotify
+	// listEvery is how often a play asks Spotify for the devices of the
+	// account, once it started spot-go's own Soloist, until Spotify lists
+	// it, and listAsks how many times at most: that is 20 seconds, as for
+	// spot-go as it starts. listTries is how many times in a row Spotify may
+	// fail to list them.
+	listEvery = 500 * time.Millisecond
+	listAsks  = 41
+	listTries = 3
+
+	// ownSoloist, ownDevice and ownStart are spot-go's own Soloist, its
+	// device ID and what starts it, which the tests fake.
+	ownSoloist ownPlayer  = soloist.Control{}
+	ownDevice             = soloist.DeviceID
+	ownStart   ownStarter = soloistStarter{}
+	// spotifyRun is withSpotify, which the tests fake, with no timeout of
+	// its own: each step of a change has one, and Soloist takes longer to
+	// start than Spotify to answer.
+	spotifyRun = func(cmd *cobra.Command, run func(context.Context, *spotify.Client) error) error {
+		return withSpotifyFor(cmd, 0, run)
+	}
 )
+
+func (soloistStarter) Launch(ctx context.Context) (string, error) { return soloist.Launch(ctx) }
+func (soloistStarter) Err() error                                 { return soloist.Err() }
+func (soloistStarter) Leave() error                               { return quitSoloist(true, 0) }
+func (soloistStarter) Stop()                                      { soloist.Stop() }
 
 // playbackCommand makes c, the command play, pause or toggle, change the
 // playback with change. It takes no arguments, and -v shows what Spotify
@@ -86,7 +144,9 @@ func playbackCommand(c *cobra.Command, change playbackChange) *cobra.Command {
 // changePlayback plays or pauses Spotify with change. While Spotify plays
 // on spot-go's own device, on this computer, Soloist itself takes the
 // change, through `soloist ctl`, at once and without the Web API; on other
-// devices, the Web API does. With verbose, it then writes what Spotify
+// devices, the Web API does. A play while Spotify plays on no device goes to
+// spot-go's own device, as in the player, which it starts when it doesn't
+// run: see playOnNewSoloist. With verbose, it then writes what Spotify
 // plays, as status does. Once the change took effect, failing to tell what
 // Spotify plays is only a warning, so the command doesn't seem to fail the
 // change.
@@ -102,27 +162,29 @@ func changePlayback(cmd *cobra.Command, change playbackChange, verbose bool) err
 	var (
 		status   spotify.Status
 		reported bool
+		left     error
 	)
 	err = spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
 		if !took {
-			var (
-				sent bool
-				err  error
-			)
-			status, playing, sent, err = changeSpotifyPlayback(ctx, client, own.change, own.runs)
+			c, err := changeSpotifyPlayback(ctx, client, own.change, own.runs)
 			if err != nil {
 				return err
 			}
-			took = true
-			if !verbose || !sent {
+			status, playing, left, took = c.status, c.playing, c.left, true
+			if !verbose || !c.sent {
 				reported = true
 				return nil
 			}
 		}
+		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
 		var err error
 		status, reported, err = settledStatus(ctx, client, playing)
 		return err
 	})
+	if left != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the media keys won't reach the music Soloist plays: %v\n", left)
+	}
 	switch {
 	case err != nil && took:
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s, but fail to show what it plays: %v\n", playingState(playing), err)
@@ -186,36 +248,40 @@ func changeOwnPlayback(ctx context.Context, change playbackChange) (ownChange, e
 
 // changeSpotifyPlayback makes the change through the Web API, on the device
 // Spotify plays on. When Spotify plays on no device, a play goes to
-// spot-go's own device, when ownRuns. It returns what Spotify played before
-// the change, whether the change leaves it playing, and whether it sent the
-// change, which it doesn't when Spotify already plays, or is paused, as
-// asked.
-func changeSpotifyPlayback(ctx context.Context, client *spotify.Client, change playbackChange, ownRuns bool) (spotify.Status, bool, bool, error) {
-	status, err := client.Status(ctx)
+// spot-go's own device, as in the player: to the Soloist that runs on this
+// computer, when ownRuns, or else to one it starts, with playOnNewSoloist.
+// Asking Spotify what plays, and making the change, take requestTimeout at
+// most, but for starting Soloist.
+func changeSpotifyPlayback(ctx context.Context, client *spotify.Client, change playbackChange, ownRuns bool) (spotifyChange, error) {
+	askCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	status, err := client.Status(askCtx)
+	c := spotifyChange{status: status}
 	if err != nil {
-		return status, false, false, fmt.Errorf("fail to ask Spotify what plays: %w", err)
+		return c, fmt.Errorf("fail to ask Spotify what plays: %w", err)
 	}
-	playing := wantsPlaying(change, status.Playing)
+	c.playing = wantsPlaying(change, status.Playing)
 	switch {
-	case playing == status.Playing:
-		if !playing && nothingPlays(status) {
-			return status, playing, false, errNothingPlaying
+	case c.playing == status.Playing:
+		if !c.playing && nothingPlays(status) {
+			return c, errNothingPlaying
 		}
-		return status, playing, false, nil
-	case playing:
+		return c, nil
+	case c.playing && status.Device == nil && !ownRuns:
+		if c.left, err = playOnNewSoloist(ctx, client); err != nil {
+			return c, err
+		}
+	case c.playing:
 		var target libspotify.ID
 		if status.Device == nil {
-			id := ""
-			if ownRuns {
-				id = ownDevice()
-			}
+			id := ownDevice()
 			if id == "" {
-				return status, playing, false, errNoDevice
+				return c, errNoDevice
 			}
 			// With no active device, Spotify plays only where it is told.
 			target = libspotify.ID(id)
 		}
-		err = client.ResumePlayback(ctx, target)
+		err = client.ResumePlayback(askCtx, target)
 	default:
 		// A play Spotify doesn't report yet has no active device: the pause
 		// goes where the play went.
@@ -223,12 +289,83 @@ func changeSpotifyPlayback(ctx context.Context, client *spotify.Client, change p
 		if status.Device != nil {
 			device = status.Device.ID
 		}
-		err = client.PauseOn(ctx, device)
+		err = client.PauseOn(askCtx, device)
 	}
 	if err != nil {
-		return status, playing, false, fmt.Errorf("fail to %s: %w", verb(playing), err)
+		return c, fmt.Errorf("fail to %s: %w", verb(c.playing), err)
 	}
-	return status, playing, true, nil
+	c.sent = true
+	return c, nil
+}
+
+// playOnNewSoloist plays on spot-go's own device, on this computer, as space
+// does in the player, when Spotify plays on no device and spot-go's own
+// Soloist doesn't run: it starts Soloist, as spot-go does as it starts, and
+// once Spotify lists it, resumes there what Spotify played last. Soloist
+// then keeps playing once the command ends, with spot-go in the background
+// on it, as when the player quits and keeps the music playing: left is why
+// spot-go couldn't start in the background. When the play fails, or the
+// command is interrupted before Spotify took it, it stops Soloist.
+func playOnNewSoloist(ctx context.Context, client *spotify.Client) (left error, err error) {
+	id, err := ownStart.Launch(ctx)
+	switch {
+	case errors.Is(err, soloist.ErrNotSetUp):
+		return nil, errNotSetUp
+	case errors.Is(err, soloist.ErrNeedsPairing):
+		return nil, fmt.Errorf("%w: run spot-go to connect it", err)
+	case errors.Is(err, soloist.ErrExpired):
+		return nil, fmt.Errorf("fail to start Soloist: %w: run spot-go to download it", err)
+	case err != nil:
+		return nil, fmt.Errorf("fail to start Soloist: %w", err)
+	}
+
+	if err := waitListed(ctx, client, id); err != nil {
+		ownStart.Stop()
+		return nil, err
+	}
+	askCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	if err := client.ResumePlayback(askCtx, libspotify.ID(id)); err != nil {
+		ownStart.Stop()
+		return nil, fmt.Errorf("fail to play: %w", err)
+	}
+	return ownStart.Leave(), nil
+}
+
+// waitListed waits for Spotify to list id, the device of the Soloist spot-go
+// started, among the devices of the account, as spot-go does as it starts:
+// Spotify plays only on a device it lists. It fails when Soloist stops
+// meanwhile.
+func waitListed(ctx context.Context, client *spotify.Client, id string) error {
+	failures := 0
+	for i := range listAsks {
+		if i > 0 {
+			if err := wait(ctx, listEvery); err != nil {
+				return err
+			}
+		}
+		if err := ownStart.Err(); err != nil {
+			return fmt.Errorf("fail to start Soloist: %w", err)
+		}
+
+		askCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		devices, err := client.PlayerDevices(askCtx)
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			if failures++; failures == listTries {
+				return fmt.Errorf("fail to list your Spotify devices: %w", err)
+			}
+			continue
+		}
+		failures = 0
+		if slices.ContainsFunc(devices, func(d libspotify.PlayerDevice) bool { return string(d.ID) == id }) {
+			return nil
+		}
+	}
+	return errOwnNotListed
 }
 
 // nothingPlays reports whether Spotify, which doesn't play, has nothing to

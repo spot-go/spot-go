@@ -294,3 +294,41 @@ func TestLoggedOutCommandsSaveNothing(t *testing.T) {
 		})
 	}
 }
+
+// timeoutEnv runs the test as the spot-go that logged in, in
+// TestWithSpotifyForTimesOutOnlyWithATimeout.
+const timeoutEnv = "SPOT_GO_TEST_TIMEOUT"
+
+func TestWithSpotifyForTimesOutOnlyWithATimeout(t *testing.T) {
+	if os.Getenv(timeoutEnv) == "1" {
+		// The settings a login saved, in the config folder of the test.
+		if err := config.Load(); err != nil {
+			t.Fatal(err)
+		}
+		spotifyLogin = func(context.Context) spotify.ClientResponse {
+			return spotify.ClientResponse{Client: spotify.NewClient(nil)}
+		}
+		for _, timeout := range []time.Duration{0, requestTimeout} {
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			err := withSpotifyFor(cmd, timeout, func(ctx context.Context, _ *spotify.Client) error {
+				deadline, ok := ctx.Deadline()
+				switch {
+				case timeout == 0 && ok:
+					t.Errorf("withSpotifyFor(0) ends its context at %v, want only with a signal", deadline)
+				case timeout > 0 && (!ok || time.Until(deadline) > timeout):
+					t.Errorf("withSpotifyFor(%v) ends its context at %v (%t), want within %v", timeout, deadline, ok, timeout)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Errorf("withSpotifyFor(%v) = %v", timeout, err)
+			}
+		}
+		return
+	}
+
+	if out, err := rerunIn(t, t.TempDir(), "TestWithSpotifyForTimesOutOnlyWithATimeout", timeoutEnv); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+}

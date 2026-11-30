@@ -58,11 +58,38 @@ type (
 
 		stale     string
 		staleLeft int
+
+		// launched is true once fakeStarter launched spot-go's own Soloist,
+		// which Spotify then lists among the devices after listLag asks
+		// for them, and plays on only then. listStatus is the HTTP status
+		// of the errors Spotify answers these asks, when not 0: the first
+		// listFails ones, or all of them when listFails is 0.
+		launched   bool
+		listLag    int
+		listStatus int
+		listFails  int
+	}
+
+	// fakeStarter starts spot-go's own Soloist, whose device ID is
+	// "spot-go", for a play while Spotify plays on no device.
+	fakeStarter struct {
+		api *fakeWebAPI
+		// launchErr is the error of Launch, and launchHangs makes Launch
+		// wait for its context to end. failed is the error of Err once
+		// Soloist launched, and leaveErr the one of Leave. Launch calls
+		// onLaunch, when not nil, once Soloist launched.
+		launchErr   error
+		launchHangs bool
+		failed      error
+		leaveErr    error
+		onLaunch    func()
+		calls       []string
 	}
 
 	playbackHarness struct {
-		own *fakeSoloist
-		api *fakeWebAPI
+		own   *fakeSoloist
+		api   *fakeWebAPI
+		start *fakeStarter
 		// logins is how many times the command logged in to the Web API,
 		// and loginErr is the error of the login, when not nil.
 		logins   int
@@ -99,6 +126,37 @@ func (f *fakeSoloist) send(ctx context.Context, command, status string) error {
 	return f.sendErr
 }
 
+func (f *fakeStarter) Launch(ctx context.Context) (string, error) {
+	f.calls = append(f.calls, "launch")
+	if f.launchHangs {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	if f.launchErr != nil {
+		return "", f.launchErr
+	}
+	f.api.mu.Lock()
+	f.api.launched = true
+	f.api.mu.Unlock()
+	if f.onLaunch != nil {
+		f.onLaunch()
+	}
+	return "spot-go", nil
+}
+
+func (f *fakeStarter) Err() error {
+	return f.failed
+}
+
+func (f *fakeStarter) Leave() error {
+	f.calls = append(f.calls, "leave")
+	return f.leaveErr
+}
+
+func (f *fakeStarter) Stop() {
+	f.calls = append(f.calls, "stop")
+}
+
 func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -126,7 +184,21 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return playbackResponse(r, http.StatusOK, body), nil
 
+	case r.Method == http.MethodGet && path == "me/player/devices":
+		lists := f.lists()
+		if f.listStatus != 0 && (f.listFails == 0 || lists <= f.listFails) {
+			return playbackError(r, f.listStatus, http.StatusText(f.listStatus)), nil
+		}
+		devices := `{"id":"phone","is_active":false,"name":"Pixel 7","type":"Smartphone","volume_percent":55}`
+		if f.listed() {
+			devices += `,{"id":"spot-go","is_active":false,"name":"spot-go@host","type":"Speaker","volume_percent":100}`
+		}
+		return playbackResponse(r, http.StatusOK, `{"devices":[`+devices+`]}`), nil
+
 	case r.Method == http.MethodPut && (path == "me/player/play" || path == "me/player/pause"):
+		if f.launched && device == "spot-go" && !f.listed() {
+			return playbackError(r, http.StatusNotFound, "Device not found"), nil
+		}
 		if f.changeStatus != 0 {
 			return playbackError(r, f.changeStatus, "Player command failed: Restriction violated"), nil
 		}
@@ -157,6 +229,31 @@ func (f *fakeWebAPI) body() string {
 	}
 	return fmt.Sprintf(`{"is_playing":%t,"progress_ms":60000,"shuffle_state":false,"repeat_state":"off","device":%s,"currently_playing_type":%q,"item":%s}`,
 		f.playing, device, kind, item)
+}
+
+// lists is how many times Spotify was asked for the devices.
+func (f *fakeWebAPI) lists() int {
+	n := 0
+	for _, r := range f.requests {
+		if r == "GET me/player/devices" {
+			n++
+		}
+	}
+	return n
+}
+
+// listed reports whether Spotify lists spot-go's own Soloist among the
+// devices: once it launched, and Spotify was asked for them listLag times
+// since.
+func (f *fakeWebAPI) listed() bool {
+	if !f.launched {
+		return false
+	}
+	failed := 0
+	if f.listStatus != 0 {
+		failed = f.listFails
+	}
+	return f.lists() > f.listLag+failed
 }
 
 // sent is the changes Spotify got.
@@ -197,13 +294,16 @@ func playbackError(r *http.Request, status int, message string) *http.Response {
 }
 
 // fakePlayback makes play, pause and toggle use own as spot-go's own
-// Soloist, whose device ID is "spot-go", and api as the Web API.
+// Soloist, whose device ID is "spot-go", and api as the Web API. When own
+// doesn't run, a play while Spotify plays on no device launches it with the
+// harness's fakeStarter.
 func fakePlayback(t *testing.T, own *fakeSoloist, api *fakeWebAPI) *playbackHarness {
 	t.Helper()
 
-	h := &playbackHarness{own: own, api: api}
+	h := &playbackHarness{own: own, api: api, start: &fakeStarter{api: api}}
 	oldOwn, oldDevice, oldRun, oldEvery, oldTimeout := ownSoloist, ownDevice, spotifyRun, settleEvery, ownTimeout
-	ownSoloist = own
+	oldStart, oldListEvery, oldListAsks := ownStart, listEvery, listAsks
+	ownSoloist, ownStart = own, h.start
 	ownDevice = func() string { return "spot-go" }
 	spotifyRun = func(cmd *cobra.Command, run func(context.Context, *spotify.Client) error) error {
 		h.logins++
@@ -212,9 +312,10 @@ func fakePlayback(t *testing.T, own *fakeSoloist, api *fakeWebAPI) *playbackHarn
 		}
 		return run(cmd.Context(), spotify.NewClient(&http.Client{Transport: api}))
 	}
-	settleEvery, ownTimeout = time.Millisecond, 50*time.Millisecond
+	settleEvery, ownTimeout, listEvery = time.Millisecond, 50*time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		ownSoloist, ownDevice, spotifyRun, settleEvery, ownTimeout = oldOwn, oldDevice, oldRun, oldEvery, oldTimeout
+		ownStart, listEvery, listAsks = oldStart, oldListEvery, oldListAsks
 	})
 	return h
 }
@@ -228,6 +329,12 @@ var errOutput bytes.Buffer
 // CLICOLOR_FORCE, could add to the colors of the status.
 func executeSplit(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	return executeSplitIn(t, context.Background(), args...)
+}
+
+// executeSplitIn is executeSplit, with ctx as the context of the command.
+func executeSplitIn(t *testing.T, ctx context.Context, args ...string) (string, string, error) {
+	t.Helper()
 
 	output.Reset()
 	errOutput.Reset()
@@ -240,7 +347,11 @@ func executeSplit(t *testing.T, args ...string) (string, string, error) {
 		rootCmd.SetArgs(nil)
 		resetFlags(rootCmd)
 	})
-	err := rootCmd.Execute()
+	// The command an earlier run ran keeps the context of that run.
+	for _, c := range rootCmd.Commands() {
+		c.SetContext(ctx)
+	}
+	err := rootCmd.ExecuteContext(ctx)
 	return ansi.Strip(output.String()), errOutput.String(), err
 }
 
@@ -384,6 +495,9 @@ func TestPlaybackElsewhereGoesThroughTheWebAPI(t *testing.T) {
 			if slices.Contains(tt.own.calls, "play") || slices.Contains(tt.own.calls, "pause") {
 				t.Errorf("Soloist got %v, want no change", tt.own.calls)
 			}
+			if len(h.start.calls) != 0 {
+				t.Errorf("spot-go %s started Soloist: %v", tt.command, h.start.calls)
+			}
 		})
 	}
 }
@@ -401,8 +515,6 @@ func TestPlaybackFails(t *testing.T) {
 		{"pause something unknown", notRunning(), &fakeWebAPI{device: "phone", kind: "unknown"}, "pause", errNothingPlaying.Error()},
 		{"pause on spot-go with nothing to play", ownState(true, soloist.Idle), &fakeWebAPI{}, "pause", errNothingPlaying.Error()},
 		{"pause with nothing loaded, verbose", notRunning(), &fakeWebAPI{device: "phone"}, "pause -v", errNothingPlaying.Error()},
-		{"play on no device", notRunning(), &fakeWebAPI{}, "play", errNoDevice.Error()},
-		{"toggle on no device", notRunning(), &fakeWebAPI{}, "toggle", errNoDevice.Error()},
 		{"Spotify fails to tell", notRunning(), &fakeWebAPI{playerStatus: http.StatusInternalServerError}, "pause", "fail to ask Spotify what plays: Internal Server Error"},
 		{
 			"Spotify fails to pause", notRunning(), &fakeWebAPI{device: "phone", playing: true, loaded: true, changeStatus: http.StatusForbidden},
@@ -414,11 +526,14 @@ func TestPlaybackFails(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fakePlayback(t, tt.own, tt.api)
+			h := fakePlayback(t, tt.own, tt.api)
 
 			out, errOut, err := executeSplit(t, strings.Fields(tt.command)...)
 			if err == nil || err.Error() != tt.want || errOut != "Error: "+tt.want+"\n" || out != "" {
 				t.Fatalf("spot-go %s = %v, wrote %q and %q, want %q on standard error", tt.command, err, out, errOut, tt.want)
+			}
+			if len(h.start.calls) != 0 {
+				t.Errorf("spot-go %s started Soloist: %v", tt.command, h.start.calls)
 			}
 		})
 	}
@@ -455,6 +570,145 @@ func TestPlaybackWithoutSpotGoDeviceFailsOnNoDevice(t *testing.T) {
 
 	if _, _, err := executeSplit(t, "play"); !errors.Is(err, errNoDevice) {
 		t.Fatalf("spot-go play = %v, want %v", err, errNoDevice)
+	}
+}
+
+func TestPlaybackOnNoDeviceStartsSoloist(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		command string
+		api     *fakeWebAPI
+		out     string
+	}{
+		{"play", "play", &fakeWebAPI{listLag: 2}, ""},
+		{"toggle", "toggle", &fakeWebAPI{listLag: 2}, ""},
+		{"play listed at once", "play", &fakeWebAPI{}, ""},
+		{"play while Spotify fails to list the devices twice", "play", &fakeWebAPI{listStatus: http.StatusInternalServerError, listFails: 2}, ""},
+		{"play -v", "play -v", &fakeWebAPI{listLag: 1, lag: 2}, playingStatus},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := fakePlayback(t, notRunning(), tt.api)
+
+			out, errOut, err := executeSplit(t, strings.Fields(tt.command)...)
+			if err != nil || out != tt.out || errOut != "" {
+				t.Fatalf("spot-go %s = %v, wrote %q and %q, want %q", tt.command, err, out, errOut, tt.out)
+			}
+			if want := []string{"launch", "leave"}; !slices.Equal(h.start.calls, want) {
+				t.Errorf("spot-go %s did %v to Soloist, want %v", tt.command, h.start.calls, want)
+			}
+			// Only once Spotify lists Soloist: before, it fails to play
+			// there.
+			if want := []string{"PUT me/player/play?device_id=spot-go"}; !slices.Equal(tt.api.sent(), want) {
+				t.Errorf("Spotify got %v, want %v", tt.api.sent(), want)
+			}
+		})
+	}
+}
+
+func TestPlaybackOnNoDeviceFailsToStartSoloist(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		start fakeStarter
+		api   *fakeWebAPI
+		want  string
+		// calls is what the play did to Soloist, after Launch.
+		calls []string
+	}{
+		{"not set up", fakeStarter{launchErr: soloist.ErrNotSetUp}, &fakeWebAPI{}, errNotSetUp.Error(), nil},
+		{
+			"waiting to be connected", fakeStarter{launchErr: soloist.ErrNeedsPairing}, &fakeWebAPI{},
+			"Soloist waits to be connected to your Spotify account: run spot-go to connect it", nil,
+		},
+		{
+			"expired", fakeStarter{launchErr: soloist.ErrExpired}, &fakeWebAPI{},
+			"fail to start Soloist: the Soloist build expired, a newer one has to be downloaded: run spot-go to download it", nil,
+		},
+		{
+			"failing to log in", fakeStarter{launchErr: soloist.ErrInvalidAPIKey}, &fakeWebAPI{},
+			"fail to start Soloist: Spotify rejected the Soloist API key", nil,
+		},
+		{"never listed", fakeStarter{}, &fakeWebAPI{listLag: 1000}, errOwnNotListed.Error(), []string{"stop"}},
+		{
+			"stopping", fakeStarter{failed: errors.New("Soloist exited unexpectedly")}, &fakeWebAPI{},
+			"fail to start Soloist: Soloist exited unexpectedly", []string{"stop"},
+		},
+		{
+			"Spotify that fails to list the devices", fakeStarter{}, &fakeWebAPI{listStatus: http.StatusInternalServerError},
+			"fail to list your Spotify devices: Internal Server Error", []string{"stop"},
+		},
+		{
+			"Spotify that fails to play", fakeStarter{}, &fakeWebAPI{changeStatus: http.StatusForbidden},
+			"fail to play: Player command failed: Restriction violated", []string{"stop"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := fakePlayback(t, notRunning(), tt.api)
+			listAsks = 5
+			start := tt.start
+			start.api = tt.api
+			*h.start = start
+
+			out, errOut, err := executeSplit(t, "toggle")
+			if err == nil || err.Error() != tt.want || errOut != "Error: "+tt.want+"\n" || out != "" {
+				t.Fatalf("spot-go toggle = %v, wrote %q and %q, want %q on standard error", err, out, errOut, tt.want)
+			}
+			if want := append([]string{"launch"}, tt.calls...); !slices.Equal(h.start.calls, want) {
+				t.Errorf("spot-go toggle did %v to Soloist, want %v", h.start.calls, want)
+			}
+		})
+	}
+}
+
+func TestPlaybackStopsTheSoloistItStartedWhenInterrupted(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		start fakeStarter
+		// calls is what the play did to Soloist, after Launch, which
+		// itself stops the Soloist it launches when interrupted.
+		calls []string
+	}{
+		{"as it launches", fakeStarter{launchHangs: true}, nil},
+		{"as Spotify lists it", fakeStarter{}, []string{"stop"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeWebAPI{listLag: 1 << 30}
+			h := fakePlayback(t, notRunning(), api)
+			listEvery = time.Hour
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			start := tt.start
+			start.api = api
+			start.onLaunch = cancel
+			*h.start = start
+			if start.launchHangs {
+				time.AfterFunc(10*time.Millisecond, cancel)
+			}
+
+			if _, _, err := executeSplitIn(t, ctx, "play"); !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted spot-go play = %v, want %v", err, context.Canceled)
+			}
+			if want := append([]string{"launch"}, tt.calls...); !slices.Equal(h.start.calls, want) {
+				t.Errorf("interrupted spot-go play did %v to Soloist, want %v", h.start.calls, want)
+			}
+			if sent := api.sent(); len(sent) != 0 {
+				t.Errorf("Spotify got %v, want nothing", sent)
+			}
+		})
+	}
+}
+
+func TestPlaybackWarnsWhenTheSoloistItStartedLosesTheMediaKeys(t *testing.T) {
+	api := &fakeWebAPI{}
+	h := fakePlayback(t, notRunning(), api)
+	h.start.leaveErr = errors.New("fail to find spot-go")
+
+	out, errOut, err := executeSplit(t, "play")
+	want := "Warning: the media keys won't reach the music Soloist plays: fail to find spot-go\n"
+	if err != nil || out != "" || errOut != want {
+		t.Fatalf("spot-go play = %v, wrote %q and %q, want %q on standard error", err, out, errOut, want)
+	}
+	if want := []string{"PUT me/player/play?device_id=spot-go"}; !slices.Equal(api.sent(), want) {
+		t.Errorf("Spotify got %v, want %v", api.sent(), want)
 	}
 }
 

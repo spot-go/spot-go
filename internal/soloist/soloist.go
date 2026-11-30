@@ -2,6 +2,7 @@ package soloist
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -42,6 +43,13 @@ var (
 	ErrNoAPIKey      = errors.New("no Soloist API key")
 	ErrInvalidAPIKey = errors.New("Spotify rejected the Soloist API key")
 	ErrStopped       = errors.New("Soloist was stopped")
+	// ErrNotSetUp is why Launch fails when spot-go never set Soloist up:
+	// it has no API key, or no Soloist installed.
+	ErrNotSetUp = errors.New("Soloist isn't set up")
+	// ErrNeedsPairing is why Launch fails when Soloist waits to be
+	// connected to the Spotify account, which spot-go shows how to do as it
+	// starts.
+	ErrNeedsPairing = errors.New("Soloist waits to be connected to your Spotify account")
 
 	startMu sync.Mutex
 	mu      sync.Mutex
@@ -103,6 +111,11 @@ func SaveAPIKey(key string) error {
 // Soloist that runs with spot-go's data folder, such as one an earlier run of
 // spot-go left playing.
 func Login(onPairing func()) LoginResponse {
+	return login(context.Background(), onPairing)
+}
+
+// login is Login, but it starts no Soloist once ctx ended.
+func login(ctx context.Context, onPairing func()) LoginResponse {
 	key, err := APIKey()
 	if err != nil {
 		return LoginResponse{err}
@@ -111,7 +124,7 @@ func Login(onPairing func()) LoginResponse {
 		return LoginResponse{err}
 	}
 
-	p, err := start(key)
+	p, err := start(ctx, key)
 	if err != nil {
 		return LoginResponse{err}
 	}
@@ -146,6 +159,53 @@ func Resume(onPairing func()) LoginResponse {
 		stopProcess(p)
 	}
 	return Login(onPairing)
+}
+
+// Launch starts Soloist for a command of spot-go, such as play, as spot-go
+// does as it starts, and returns its device ID once it logged in. Unlike
+// Login, it doesn't wait for Soloist to be connected to the Spotify account,
+// as only spot-go shows how: it then stops Soloist, and fails with
+// ErrNeedsPairing. It fails with ErrNotSetUp when spot-go never set Soloist
+// up, and stops Soloist when ctx ends before it logged in. Like Login, it
+// first stops any Soloist that runs with spot-go's data folder, so the
+// command launches it only when none runs.
+func Launch(ctx context.Context) (string, error) {
+	if !HasAPIKey() {
+		return "", ErrNotSetUp
+	}
+	if _, err := CheckBinary(); errors.Is(err, ErrNotInstalled) {
+		return "", ErrNotSetUp
+	} else if err != nil {
+		return "", err
+	}
+
+	// login calls onPairing as it waits, so pairing needs no lock.
+	pairing := false
+	// Once ctx ended, login starts no Soloist, and Stop, which waits for
+	// one being started, stops the one it started before.
+	stop := context.AfterFunc(ctx, Stop)
+	resp := login(ctx, func() {
+		pairing = true
+		Stop()
+	})
+	if !stop() {
+		// Stop ran, or runs: Launch returns once it stopped Soloist.
+		Stop()
+		return "", ctx.Err()
+	}
+	switch {
+	case pairing:
+		return "", ErrNeedsPairing
+	case resp.Err != nil:
+		return "", resp.Err
+	}
+
+	id := DeviceID()
+	if id == "" {
+		Stop()
+		return "", errors.New("Soloist didn't tell its device ID")
+	}
+	return id, nil
 }
 
 // LeftPlaying reports whether a Soloist an earlier run of spot-go left
@@ -373,10 +433,15 @@ func cacheDir() string {
 	return filepath.Join(Folder, "cache")
 }
 
-func start(key string) (*process, error) {
+// start starts Soloist with key, unless ctx ended: Stop, which waits for
+// start, then stops it.
+func start(ctx context.Context, key string) (*process, error) {
 	startMu.Lock()
 	defer startMu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stopCurrent()
 	killStale()
 	_ = os.Remove(pidFile)
