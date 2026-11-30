@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/spot-go/spot-go/internal/config"
+	"github.com/spot-go/spot-go/internal/soloist"
 	"github.com/spot-go/spot-go/internal/spotify"
 )
 
@@ -158,6 +160,10 @@ func TestInterruptibleLeavesIgnoredSignalsIgnored(t *testing.T) {
 	}
 }
 
+// commandEnv has the command a test runs again in a spot-go of its own, as
+// with rerun.
+const commandEnv = "SPOT_GO_TEST_COMMAND"
+
 // dieEnv runs the test as the spot-go that dies of the signal, in
 // TestInterruptedCommandDiesOfTheSignal.
 const dieEnv = "SPOT_GO_TEST_DIE"
@@ -179,12 +185,12 @@ func TestInterruptedCommandDiesOfTheSignal(t *testing.T) {
 	wantDeathBy(t, out, err, syscall.SIGINT)
 }
 
-// statusEnv runs the test as the spot-go status that ctrl+c interrupts, in
-// TestInterruptedStatusDiesOfTheSignal.
-const statusEnv = "SPOT_GO_TEST_STATUS"
+// interruptedEnv runs the test as the spot-go command, in commandEnv, that
+// ctrl+c interrupts, in TestInterruptedCommandsDieOfTheSignal.
+const interruptedEnv = "SPOT_GO_TEST_INTERRUPTED"
 
-func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
-	if os.Getenv(statusEnv) == "1" {
+func TestInterruptedCommandsDieOfTheSignal(t *testing.T) {
+	if os.Getenv(interruptedEnv) == "1" {
 		// The settings a login saved, in the config folder of the test.
 		if err := config.Load(); err != nil {
 			os.Exit(5)
@@ -198,40 +204,131 @@ func TestInterruptedStatusDiesOfTheSignal(t *testing.T) {
 			<-ctx.Done()
 			return spotify.ClientResponse{Err: ctx.Err()}
 		}
-		rootCmd.SetArgs([]string{"status"})
+		rootCmd.SetArgs([]string{os.Getenv(commandEnv)})
 		_ = rootCmd.Execute()
 		os.Exit(4)
 	}
 
 	skipIgnored(t, syscall.SIGINT)
-	out, err := rerun(t, "TestInterruptedStatusDiesOfTheSignal", statusEnv)
-	wantDeathBy(t, out, err, syscall.SIGINT)
+	for _, command := range []string{"status", "play", "pause", "toggle"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv(commandEnv, command)
+			out, err := rerun(t, "TestInterruptedCommandsDieOfTheSignal", interruptedEnv)
+			wantDeathBy(t, out, err, syscall.SIGINT)
+		})
+	}
 }
 
-// loggedOutEnv runs the test as the spot-go status of someone who never
-// logged in, in TestLoggedOutStatusSavesNothing.
+// ownInterruptedEnv runs the test as the spot-go command, in commandEnv,
+// that ctrl+c interrupts while it asks spot-go's own Soloist what it plays,
+// in TestInterruptedOwnPlaybackDiesOfTheSignal.
+const ownInterruptedEnv = "SPOT_GO_TEST_OWN_INTERRUPTED"
+
+// interruptingSoloist is spot-go's own Soloist, which ctrl+c interrupts as
+// it tells what it plays.
+type interruptingSoloist struct{ fakeSoloist }
+
+func (s *interruptingSoloist) State(ctx context.Context) (soloist.State, error) {
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		os.Exit(3)
+	}
+	// As `soloist ctl` would end, of the same ctrl+c.
+	<-ctx.Done()
+	return soloist.State{}, ctx.Err()
+}
+
+func TestInterruptedOwnPlaybackDiesOfTheSignal(t *testing.T) {
+	if os.Getenv(ownInterruptedEnv) == "1" {
+		ownTimeout = 5 * time.Second
+		ownSoloist = &interruptingSoloist{}
+		spotifyRun = func(*cobra.Command, func(context.Context, *spotify.Client) error) error {
+			// The signal didn't end the command.
+			os.Exit(4)
+			return nil
+		}
+		rootCmd.SetArgs([]string{os.Getenv(commandEnv)})
+		_ = rootCmd.Execute()
+		os.Exit(5)
+	}
+
+	skipIgnored(t, syscall.SIGINT)
+	for _, command := range []string{"play", "pause", "toggle"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv(commandEnv, command)
+			out, err := rerun(t, "TestInterruptedOwnPlaybackDiesOfTheSignal", ownInterruptedEnv)
+			wantDeathBy(t, out, err, syscall.SIGINT)
+		})
+	}
+}
+
+// loggedOutEnv runs the test as the spot-go command, in commandEnv, of
+// someone who never logged in, in TestLoggedOutCommandsSaveNothing.
 const loggedOutEnv = "SPOT_GO_TEST_LOGGED_OUT"
 
-func TestLoggedOutStatusSavesNothing(t *testing.T) {
+func TestLoggedOutCommandsSaveNothing(t *testing.T) {
 	if os.Getenv(loggedOutEnv) == "1" {
-		rootCmd.SetArgs([]string{"status"})
+		command := os.Getenv(commandEnv)
+		rootCmd.SetArgs([]string{command})
 		if err := rootCmd.Execute(); !errors.Is(err, errLoggedOut) {
-			t.Fatalf("spot-go status = %v, want %v", err, errLoggedOut)
+			t.Fatalf("spot-go %s = %v, want %v", command, err, errLoggedOut)
 		}
 		return
 	}
 
-	dir := t.TempDir()
-	if out, err := rerunIn(t, dir, "TestLoggedOutStatusSavesNothing", loggedOutEnv); err != nil {
-		t.Fatalf("%v:\n%s", err, out)
+	for _, command := range []string{"status", "play", "pause", "toggle"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv(commandEnv, command)
+			dir := t.TempDir()
+			if out, err := rerunIn(t, dir, "TestLoggedOutCommandsSaveNothing", loggedOutEnv); err != nil {
+				t.Fatalf("%v:\n%s", err, out)
+			}
+			err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+				if err == nil && path != dir {
+					err = fmt.Errorf("spot-go %s made %s", command, path)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
-		if err == nil && path != dir {
-			err = fmt.Errorf("spot-go status made %s", path)
+}
+
+// timeoutEnv runs the test as the spot-go that logged in, in
+// TestWithSpotifyForTimesOutOnlyWithATimeout.
+const timeoutEnv = "SPOT_GO_TEST_TIMEOUT"
+
+func TestWithSpotifyForTimesOutOnlyWithATimeout(t *testing.T) {
+	if os.Getenv(timeoutEnv) == "1" {
+		// The settings a login saved, in the config folder of the test.
+		if err := config.Load(); err != nil {
+			t.Fatal(err)
 		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+		spotifyLogin = func(context.Context) spotify.ClientResponse {
+			return spotify.ClientResponse{Client: spotify.NewClient(nil)}
+		}
+		for _, timeout := range []time.Duration{0, requestTimeout} {
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			err := withSpotifyFor(cmd, timeout, func(ctx context.Context, _ *spotify.Client) error {
+				deadline, ok := ctx.Deadline()
+				switch {
+				case timeout == 0 && ok:
+					t.Errorf("withSpotifyFor(0) ends its context at %v, want only with a signal", deadline)
+				case timeout > 0 && (!ok || time.Until(deadline) > timeout):
+					t.Errorf("withSpotifyFor(%v) ends its context at %v (%t), want within %v", timeout, deadline, ok, timeout)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Errorf("withSpotifyFor(%v) = %v", timeout, err)
+			}
+		}
+		return
+	}
+
+	if out, err := rerunIn(t, t.TempDir(), "TestWithSpotifyForTimesOutOnlyWithATimeout", timeoutEnv); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
 	}
 }

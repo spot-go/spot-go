@@ -1,6 +1,7 @@
 package soloist
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -443,7 +444,7 @@ fi
 `+loggedInDaemon)
 	t.Setenv("STARTS", starts)
 
-	p, err := start("key")
+	p, err := start(context.Background(), "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +503,7 @@ func TestResumeAsksToPairASoloistLeftWaitingForALogin(t *testing.T) {
 while true; do sleep 1; done
 `)
 
-	p, err := start("key")
+	p, err := start(context.Background(), "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +553,7 @@ fi
 `+loggedInDaemon)
 	t.Setenv("STARTS", starts)
 
-	p, err := start("key")
+	p, err := start(context.Background(), "key")
 	if err != nil {
 		t.Fatal(err)
 	}

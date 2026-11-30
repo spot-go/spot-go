@@ -51,7 +51,7 @@ func TestHelpListsTheCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"status", "completion", "help"} {
+	for _, c := range []string{"status", "play", "pause", "toggle", "completion", "help"} {
 		if !strings.Contains(out, "\n  "+c+" ") {
 			t.Errorf("help doesn't list %s:\n%s", c, out)
 		}
@@ -72,16 +72,24 @@ func TestShellCompletesTheCommands(t *testing.T) {
 			names = append(names, name)
 		}
 	}
-	if got := strings.Join(names, " "); got != "completion help status" {
-		t.Fatalf("completes %q, want completion help status:\n%s", got, out)
+	want := "completion help pause play status toggle"
+	if got := strings.Join(names, " "); got != want {
+		t.Fatalf("completes %q, want %s:\n%s", got, want, out)
 	}
 
-	out, err = execute(t, cobra.ShellCompRequestCmd, "status", "--")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "--json\t") {
-		t.Fatalf("status completes no --json:\n%s", out)
+	for _, tt := range []struct{ command, flag string }{
+		{"status", "--json"},
+		{"play", "--verbose"},
+		{"pause", "--verbose"},
+		{"toggle", "--verbose"},
+	} {
+		out, err = execute(t, cobra.ShellCompRequestCmd, tt.command, "--")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, tt.flag+"\t") {
+			t.Fatalf("%s completes no %s:\n%s", tt.command, tt.flag, out)
+		}
 	}
 }
 
