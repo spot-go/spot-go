@@ -190,6 +190,21 @@ func TestSearchFindsEveryKind(t *testing.T) {
 	h.wantView(`No episodes found for "beatles".`)
 }
 
+func TestSearchNamesAnUntitledPlaylist(t *testing.T) {
+	api := searchAPI()
+	api.searchItems["playlist"] = []string{`{"id":"pl-x","uri":"spotify:playlist:pl-x","name":"","owner":{"id":"nina3440","display_name":"nina3440"}}`}
+	h := newHarnessWith(t, api, 120, 40)
+	h.openSearchTab()
+	h.searchFor("natal")
+
+	h.selectSearchCategory("Playlists")
+
+	if got, want := h.searchResultLines(), []string{"Untitled | nina3440"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("playlist rows = %v, want %v", got, want)
+	}
+	h.wantView("Untitled by nina3440")
+}
+
 func TestSearchKeysAreTypedWhileTyping(t *testing.T) {
 	h := newHarnessWith(t, playingOnPhone(), 120, 40)
 	h.openSearchTab()
