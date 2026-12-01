@@ -49,7 +49,7 @@ The packages aren't signed, so Alpine needs `--allow-untrusted`.
 
 ### Nix
 
-spot-go's Nix package is in [spot-go/nur-packages](https://github.com/spot-go/nur-packages). To run it:
+spot-go is in [NUR](https://github.com/nix-community/NUR), the Nix User Repository, at `nur.repos.spot-go.spot-go`. To run it without NUR:
 
 ```bash
 nix run github:spot-go/nur-packages#spot-go
