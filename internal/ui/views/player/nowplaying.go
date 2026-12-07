@@ -90,6 +90,12 @@ func (m Model) playbackStarted(msg tea.Msg, uri, item libspotify.URI, info media
 	before := m.nowPlaying
 	m = m.publishCommand(item, info)
 	m.playerBar = m.playerBar.started(device)
+	if device != m.deviceSwitch.device.ID {
+		// The play went elsewhere than the last move, as to spot-go when
+		// Spotify didn't find that device: polls about that device
+		// aren't stale.
+		m.deviceSwitch.at = time.Time{}
+	}
 	return m, tea.Batch(m.broadcast(msg), m.confirmStart(before, uri, item, info.Elapsed))
 }
 

@@ -359,7 +359,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.deviceSwitched(msg)
 
 	case deviceConfirmed:
-		return m.deviceConfirmed(msg), nil
+		return m.deviceConfirmed(msg)
 
 	case playbackStarted:
 		return m.playbackStarted(msg, msg.uri, msg.item, msg.info(), msg.device)
@@ -389,7 +389,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case playbackPolled:
 		if msg.err == nil && m.deviceSwitch.hides(msg.playing) {
 			// Spotify still reports the device it played on before the
-			// move: neither the player nor the tabs follow it.
+			// move: the player and the tabs don't show what it says plays,
+			// as for a poll from before a play.
 			msg.plays = stalePlays
 		}
 		if msg.err == nil && msg.plays == *m.plays {

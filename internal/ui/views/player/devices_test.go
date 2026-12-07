@@ -425,6 +425,67 @@ func TestTabsPlayOnSpotGoWhenTheDeviceIsGone(t *testing.T) {
 	}
 }
 
+func TestPlayOnSpotGoRightAfterASwitchShowsIt(t *testing.T) {
+	h := newHarnessWith(t, soWhatWithDevices(), 120, 40)
+	h.send(pollPlayback{})
+	h.send(key("d"))
+	h.send(key("enter"))
+	h.wantPlayerRow(0, "on Pixel 7")
+
+	// The phone leaves at once, so the play goes to spot-go.
+	h.api.set(func(f *fakeAPI) { f.gone = map[string]bool{"pixel": true} })
+	h.send(key("enter"))
+	h.api.set(func(f *fakeAPI) {
+		f.device, f.deviceName = testDeviceID, "spot-go@laptop"
+		f.playingItem, f.playingName, f.playingArtist = "spotify:track:paranoid", "Paranoid", "Black Sabbath"
+	})
+	h.settle()
+	h.send(pollPlayback{})
+
+	// Spotify reports spot-go, so the player follows it.
+	h.wantPlayerRow(0, "Paranoid — Black Sabbath")
+	h.dontWantPlayerRow(0, " on ")
+}
+
+func TestTabsDontPlayOnSpotGoWhenSpotifyDoesntFindTheSong(t *testing.T) {
+	api := soWhatOnPixel()
+	api.playStatus = 404
+	h := newHarnessWith(t, api, 120, 40)
+	h.send(pollPlayback{})
+
+	h.send(key("enter"))
+
+	if plays := h.api.playRequests(); len(plays) != 1 || plays[0].deviceID != "phone" {
+		t.Fatalf("plays = %+v, want one on the phone", plays)
+	}
+}
+
+func TestShortDevicesListKeepsTheSelectedDevice(t *testing.T) {
+	api := soWhatWithDevices()
+	api.transferStatus = 404
+	h := newHarnessWith(t, api, 120, 40)
+	h.send(pollPlayback{})
+	h.send(key("d"))
+	h.send(key("enter"))
+	m := h.player()
+
+	for _, tt := range []struct {
+		height int
+		want   []string
+	}{
+		{3, []string{"Pixel 7"}},
+		{4, []string{"Pixel 7", "Fail to switch"}},
+		{12, []string{"Current device", "Pixel 7", "Living room", "Fail to switch", "Device not found"}},
+	} {
+		v := ansi.Strip(m.devicesView(60, tt.height))
+		for _, want := range tt.want {
+			if !strings.Contains(v, want) {
+				t.Errorf("list %d lines high doesn't show %q:\n%s", tt.height, want, v)
+			}
+		}
+	}
+}
+
 func TestPollsRightAfterASwitchDontPauseWhatPlays(t *testing.T) {
 	h := newHarnessWith(t, soWhatWithDevices(), 120, 40)
 	h.send(pollPlayback{})

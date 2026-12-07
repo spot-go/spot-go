@@ -78,6 +78,7 @@ type (
 	// playback moved to.
 	deviceConfirmed struct {
 		seq     int
+		plays   int
 		playing spotify.NowPlaying
 	}
 )
@@ -151,11 +152,19 @@ func (c playerContext) playTarget() playTarget {
 // itself then.
 func (t playTarget) play(play func(device libspotify.ID) error) (libspotify.ID, error) {
 	err := play(t.device)
-	var apiErr libspotify.Error
-	if t.own != "" && t.device != t.own && errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+	if t.own != "" && t.device != t.own && deviceNotFound(err) {
 		return t.own, play(t.own)
 	}
 	return t.device, err
+}
+
+// deviceNotFound reports whether err is Spotify not finding the device to
+// play on, as "Device not found", or "Player command failed: No active device
+// found". Spotify answers 404 for a song or a playlist it doesn't find too.
+func deviceNotFound(err error) bool {
+	var apiErr libspotify.Error
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound &&
+		strings.Contains(strings.ToLower(apiErr.Message), "device")
 }
 
 // followActive tells the tabs the device Spotify plays on, as the player
@@ -334,7 +343,7 @@ func (m Model) deviceSwitched(msg deviceSwitched) (Model, tea.Cmd) {
 // times at most, until Spotify reports the device the playback moved to, so
 // the player shows its volume, shuffle and repeat at once.
 func (m Model) confirmSwitch(seq int, device libspotify.ID) tea.Cmd {
-	ctx, client, every, polls := m.ctx, m.spotifyClient, m.confirmEvery, m.startPolls
+	ctx, client, every, polls, plays := m.ctx, m.spotifyClient, m.confirmEvery, m.startPolls, *m.plays
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
 		defer cancel()
@@ -348,18 +357,22 @@ func (m Model) confirmSwitch(seq int, device libspotify.ID) tea.Cmd {
 				return nil
 			}
 			if playing.Device == device {
-				return deviceConfirmed{seq: seq, playing: playing}
+				return deviceConfirmed{seq: seq, plays: plays, playing: playing}
 			}
 		}
 		return nil
 	}
 }
 
-func (m Model) deviceConfirmed(msg deviceConfirmed) Model {
-	if msg.seq != m.deviceSwitch.seq || m.deviceSwitch.busy {
-		return m
+// deviceConfirmed shows what Spotify plays once it reported the device the
+// playback moved to, as a poll would, unless a tab started playing since.
+func (m Model) deviceConfirmed(msg deviceConfirmed) (Model, tea.Cmd) {
+	if msg.seq != m.deviceSwitch.seq || m.deviceSwitch.busy || msg.plays != *m.plays {
+		return m, nil
 	}
-	return m.followPolled(msg.playing)
+	m = m.publishPolled(msg.playing)
+	m = m.followPolled(msg.playing)
+	return m, m.broadcast(playbackConfirmed{playing: msg.playing, plays: msg.plays, commandAt: m.nowPlaying.commandAt})
 }
 
 // hides reports whether playing is from before the move of the playback to
@@ -378,9 +391,19 @@ func (m Model) devicesView(width, height int) string {
 	inner := max(0, width-devicesFrame)
 	lines, status, selected := m.devicesLines(inner)
 	// What the list is doing, or why it failed, shows first, and the
-	// devices get the lines left.
-	status = status[:min(len(status), max(0, height-devicesBorders))]
-	shown := max(0, min(len(lines), height-devicesBorders-len(status)))
+	// devices get the lines left, but for the selected one, which always
+	// shows. When the room is short, the blank line between them goes
+	// first.
+	room := max(0, height-devicesBorders)
+	statusRoom := room
+	if selected >= 0 {
+		statusRoom = max(0, room-1)
+	}
+	if len(status) > statusRoom && len(status) > 0 && status[0] == "" {
+		status = status[1:]
+	}
+	status = status[:min(len(status), statusRoom)]
+	shown := max(0, min(len(lines), room-len(status)))
 	offset := 0
 	if selected >= shown {
 		// The selected device shows last, and the lines before it fill the
