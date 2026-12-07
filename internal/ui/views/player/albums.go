@@ -579,10 +579,7 @@ func (a albumModel) play() (albumModel, tea.Cmd) {
 }
 
 func (a albumModel) startPlayback(started albumPlaybackStarted, position int) tea.Cmd {
-	var deviceID libspotify.ID
-	if a.playerDevice != nil {
-		deviceID = a.playerDevice.ID
-	}
+	deviceID := a.playDevice()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(a.ctx, playbackTimeout)

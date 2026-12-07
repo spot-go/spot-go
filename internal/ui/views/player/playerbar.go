@@ -24,6 +24,9 @@ type (
 		idle       bool
 		device     libspotify.ID
 		deviceName string
+		// restricted is true when device takes no commands from the Web
+		// API.
+		restricted bool
 		volume     int
 		hasVolume  bool
 		shuffle    bool
@@ -99,6 +102,7 @@ var (
 		{"ctrl+s", "shuffle"},
 		{"ctrl+r", "repeat"},
 		{"l", "like"},
+		{"d", "devices"},
 	}
 )
 
@@ -366,11 +370,12 @@ func (b playerBar) compactExtras(width int) string {
 	return ""
 }
 
-// started shows that spot-go started playing on its own device.
-func (b playerBar) started(own libspotify.ID) playerBar {
+// started shows that a tab started playing on device: see
+// playerContext.playDevice.
+func (b playerBar) started(device libspotify.ID) playerBar {
 	b.idle = false
-	if own != "" {
-		b.device = own
+	if device != "" && device != b.device {
+		b.device, b.deviceName, b.restricted = device, "", false
 	}
 	return b
 }
@@ -464,8 +469,12 @@ func (m Model) noticeHidden(msg noticeHidden) Model {
 // A volume, shuffle or repeat changed from spot-go a moment ago keeps what
 // spot-go set, as Spotify can take a moment to report it. Spotify can also
 // take a moment to report a play spot-go started, so the player doesn't say
-// nothing is playing right after one.
+// nothing is playing right after one, and a move to another device, so the
+// player keeps showing that device until Spotify reports it.
 func (m Model) followPolled(playing spotify.NowPlaying) Model {
+	if m.deviceSwitch.switching() && playing.Device != m.deviceSwitch.device.ID {
+		return m
+	}
 	b := &m.playerBar
 	if playing.Device != b.device {
 		// Shuffle and repeat changed on the device Spotify played on before
@@ -475,7 +484,7 @@ func (m Model) followPolled(playing spotify.NowPlaying) Model {
 		}
 	}
 	b.idle = playing.Device == "" && time.Since(m.nowPlaying.commandAt) >= followGrace
-	b.device, b.deviceName = playing.Device, playing.DeviceName
+	b.device, b.deviceName, b.restricted = playing.Device, playing.DeviceName, playing.DeviceRestricted
 	if !m.volume.changing() {
 		b.volume, b.hasVolume = playing.Volume, playing.SupportsVolume
 	}

@@ -274,6 +274,8 @@ func TestNowPlayingDeviceVolume(t *testing.T) {
 			NowPlaying{Playing: true, Device: "phone", DeviceName: "Pixel 7", Volume: 20, SupportsVolume: true, Shuffle: true, Repeat: RepeatContext}},
 		{"paused with the device name and modes", `{"is_playing":false,"shuffle_state":false,"repeat_state":"off","device":{"id":"tv","name":"Living Room TV"}}`,
 			NowPlaying{Device: "tv", DeviceName: "Living Room TV", Repeat: RepeatOff}},
+		{"restricted device", `{"is_playing":true,"device":{"id":"speaker","name":"Living room","is_restricted":true}}`,
+			NowPlaying{Playing: true, Device: "speaker", DeviceName: "Living room", DeviceRestricted: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -660,10 +660,7 @@ func (s searchModel) play() (tea.Model, tea.Cmd) {
 }
 
 func (s searchModel) startPlayback(seq int, item searchItem) tea.Cmd {
-	var deviceID libspotify.ID
-	if s.playerDevice != nil {
-		deviceID = s.playerDevice.ID
-	}
+	deviceID := s.playDevice()
 	ctx, client := s.ctx, s.spotifyClient
 
 	return func() tea.Msg {

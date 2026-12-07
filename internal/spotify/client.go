@@ -112,10 +112,13 @@ type (
 		PausedProgress time.Duration
 		Device         spotify.ID
 		DeviceName     string
-		Volume         int
-		SupportsVolume bool
-		Shuffle        bool
-		Repeat         Repeat
+		// DeviceRestricted is true when Device takes no commands from the
+		// Web API.
+		DeviceRestricted bool
+		Volume           int
+		SupportsVolume   bool
+		Shuffle          bool
+		Repeat           Repeat
 	}
 
 	Playback struct {
@@ -153,6 +156,7 @@ type (
 			Type           string     `json:"type"`
 			VolumePercent  *int       `json:"volume_percent"`
 			SupportsVolume *bool      `json:"supports_volume"`
+			IsRestricted   bool       `json:"is_restricted"`
 		} `json:"device"`
 		// CurrentlyPlayingType is track, episode, ad or unknown.
 		CurrentlyPlayingType string      `json:"currently_playing_type"`
@@ -381,12 +385,13 @@ func (c Client) NowPlaying(ctx context.Context) (NowPlaying, error) {
 	}
 	device, volume, supportsVolume := resp.deviceVolume()
 	state := NowPlaying{
-		Device:         device,
-		DeviceName:     resp.deviceName(),
-		Volume:         volume,
-		SupportsVolume: supportsVolume,
-		Shuffle:        resp.ShuffleState,
-		Repeat:         resp.RepeatState,
+		Device:           device,
+		DeviceName:       resp.deviceName(),
+		DeviceRestricted: resp.Device != nil && resp.Device.IsRestricted,
+		Volume:           volume,
+		SupportsVolume:   supportsVolume,
+		Shuffle:          resp.ShuffleState,
+		Repeat:           resp.RepeatState,
 	}
 	if !resp.IsPlaying {
 		paused := state
@@ -588,22 +593,32 @@ func (c Client) play(ctx context.Context, deviceID spotify.ID, playbackContext s
 }
 
 func (c Client) getJSON(ctx context.Context, endpoint string, result any) error {
-	return c.request(ctx, http.MethodGet, endpoint, result)
+	return c.request(ctx, http.MethodGet, endpoint, nil, result)
 }
 
 // send sends a request with method to endpoint, with no body, and expects
 // no content back.
 func (c Client) send(ctx context.Context, method, endpoint string) error {
-	return c.request(ctx, method, endpoint, nil)
+	return c.request(ctx, method, endpoint, nil, nil)
 }
 
-// request sends a request with method to endpoint, with no body, and
-// decodes the JSON Spotify answers into result. With no result, any success
-// will do, and its body is left unread. While Spotify limits the rate or is
-// busy, it tries again a few times.
-func (c Client) request(ctx context.Context, method, endpoint string, result any) error {
+// sendJSON sends a request with method to endpoint, with body as JSON, and
+// expects no content back.
+func (c Client) sendJSON(ctx context.Context, method, endpoint string, body any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return c.request(ctx, method, endpoint, b, nil)
+}
+
+// request sends a request with method to endpoint, with body as JSON when
+// there is one, and decodes the JSON Spotify answers into result. With no
+// result, any success will do, and its body is left unread. While Spotify
+// limits the rate or is busy, it tries again a few times.
+func (c Client) request(ctx context.Context, method, endpoint string, body []byte, result any) error {
 	for attempt := 0; ; attempt++ {
-		resp, err := c.do(ctx, method, endpoint)
+		resp, err := c.do(ctx, method, endpoint, body)
 		if err != nil {
 			return err
 		}
@@ -633,10 +648,17 @@ func (c Client) request(ctx context.Context, method, endpoint string, result any
 	}
 }
 
-func (c Client) do(ctx context.Context, method, endpoint string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
+func (c Client) do(ctx context.Context, method, endpoint string, body []byte) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	return c.httpClient.Do(req)
 }

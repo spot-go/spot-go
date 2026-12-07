@@ -26,6 +26,9 @@ type (
 		historyStore  *library.Store
 		history       *library.History
 		plays         *int
+		// active is the device Spotify plays on, as far as the player
+		// knows, which the tabs play on: see playDevice.
+		active *activeDevice
 	}
 
 	Model struct {
@@ -50,6 +53,8 @@ type (
 		ownModes      ModeControl
 		quitPrompt    quitPrompt
 		keyList       keyList
+		devices       devicePicker
+		deviceSwitch  deviceSwitch
 		// keepPlaying is true when the user chose to keep the music playing
 		// after spot-go quits.
 		keepPlaying bool
@@ -148,6 +153,7 @@ func NewModel(
 		historyStore:  historyStore,
 		history:       &history,
 		plays:         new(int),
+		active:        new(activeDevice),
 	}
 	m := Model{
 		playerContext: playerContext,
@@ -194,6 +200,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ticking = false
 	}
 	m, cmd := m.update(msg)
+	m.followActive()
 	m, cmd = m.followLike(cmd)
 	return m.tickProgress(cmd)
 }
@@ -226,6 +233,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if m.keyList.open {
 			if m, ok := m.keyListKey(msg); ok {
 				return m, nil
+			}
+		}
+		if m.devices.open {
+			if m, cmd, ok := m.devicesKey(msg); ok {
+				return m, cmd
 			}
 		}
 		switch msg.String() {
@@ -283,16 +295,21 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			if !m.activeCapturesInput() {
 				return m.changeVolume(-volumeStep)
 			}
+		case "d":
+			if !m.activeCapturesInput() {
+				return m.openDevices()
+			}
 		case "?":
 			// While a search or a filter is typed, ? is typed too.
 			if !m.activeCapturesInput() {
 				m.keyList = keyList{open: true}
+				m.devices = devicePicker{seq: m.devices.seq}
 				return m, nil
 			}
 		}
-		if m.keyList.open {
-			// The tab under the list of keys doesn't show, so its keys
-			// don't reach it.
+		if m.keyList.open || m.devices.open {
+			// The tab under the list of keys or of devices doesn't show,
+			// so its keys don't reach it.
 			return m, nil
 		}
 		return m, m.updateTab(m.activeTab, msg)
@@ -335,6 +352,15 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case noticeHidden:
 		return m.noticeHidden(msg), nil
 
+	case devicesLoaded:
+		return m.devicesLoaded(msg), nil
+
+	case deviceSwitched:
+		return m.deviceSwitched(msg)
+
+	case deviceConfirmed:
+		return m.deviceConfirmed(msg), nil
+
 	case playbackStarted:
 		return m.playbackStarted(msg, msg.uri, msg.item, msg.info())
 
@@ -373,9 +399,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.broadcast(m.contentDimension())
 
 	case tea.PasteMsg:
-		if m.quitPrompt.open || m.keyList.open {
-			// The prompt and the list of keys take no text, and the tab
-			// under them doesn't show.
+		if m.quitPrompt.open || m.keyList.open || m.devices.open {
+			// The prompt and the lists of keys and devices take no text,
+			// and the tab under them doesn't show.
 			return m, nil
 		}
 
@@ -535,6 +561,8 @@ func (m Model) View() tea.View {
 		tabContent = m.quitPrompt.view(cd.width, cd.height)
 	case m.keyList.open:
 		tabContent = m.keyListView(cd.width, cd.height)
+	case m.devices.open:
+		tabContent = m.devicesView(cd.width, cd.height)
 	}
 	content := lipgloss.NewStyle().
 		MaxWidth(cd.width).

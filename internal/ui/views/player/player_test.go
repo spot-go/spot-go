@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +128,25 @@ type (
 		libraryRequests []string
 		containsStatus  int
 		libraryStatus   int
+		// devices are the other devices of the account, which GET
+		// /me/player/devices lists after spot-go's own and the one Spotify
+		// plays on, when it isn't spot-go's: see deviceList.
+		// devicesStatus fails the list. transfers are the moves of the
+		// playback, as "<device> play=<bool>", and transferStatus fails
+		// them. restricted makes the device Spotify plays on take no
+		// commands from the Web API.
+		devices        []testDevice
+		devicesStatus  int
+		deviceRequests int
+		transfers      []string
+		transferStatus int
+		restricted     bool
+	}
+
+	testDevice struct {
+		id, name, kind string
+		restricted     bool
+		volume         int
 	}
 
 	recentPlay struct {
@@ -324,7 +344,7 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		item, context, device := "null", fmt.Sprintf(`{"type":"playlist","uri":%q}`, f.playing), "null"
 		if f.device != "" {
-			device = fmt.Sprintf(`{"id":%q,"name":%q,"volume_percent":%d,"supports_volume":%t}`, f.device, f.deviceName, f.volume, !f.noVolume)
+			device = fmt.Sprintf(`{"id":%q,"name":%q,"volume_percent":%d,"supports_volume":%t,"is_restricted":%t}`, f.device, f.deviceName, f.volume, !f.noVolume, f.restricted)
 		}
 		if f.playingItem != "" {
 			item = fmt.Sprintf(`{"uri":%q,"name":%q,"duration_ms":%d,"artists":[%s],"album":{"images":[%s]}}`, f.playingItem, f.playingName, f.durationMs, f.artistsJSON(), f.coverJSON())
@@ -514,6 +534,36 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return response(r, http.StatusOK, ""), nil
 
+	case path == "me/player/devices" && r.Method == http.MethodGet:
+		f.deviceRequests++
+		if f.devicesStatus != 0 {
+			return errorResponse(r, f.devicesStatus, "Service unavailable"), nil
+		}
+		return response(r, http.StatusOK, f.deviceList()), nil
+
+	case path == "me/player" && r.Method == http.MethodPut:
+		var body struct {
+			DeviceIDs []string `json:"device_ids"`
+			Play      *bool    `json:"play"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.DeviceIDs) != 1 || body.Play == nil {
+			return errorResponse(r, http.StatusBadRequest, "want one device and play"), nil
+		}
+		f.transfers = append(f.transfers, fmt.Sprintf("%s play=%t", body.DeviceIDs[0], *body.Play))
+		if f.transferStatus != 0 {
+			return errorResponse(r, f.transferStatus, "Device not found"), nil
+		}
+		f.device, f.deviceName, f.restricted = body.DeviceIDs[0], "", false
+		for _, d := range f.devices {
+			if d.id == f.device {
+				f.deviceName, f.volume = d.name, d.volume
+			}
+		}
+		if *body.Play {
+			f.paused = false
+		}
+		return response(r, http.StatusNoContent, ""), nil
+
 	case path == "me/player/queue" && r.Method == http.MethodGet:
 		return f.queueResponse(r), nil
 
@@ -596,6 +646,33 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 
 	return errorResponse(r, http.StatusNotFound, "unexpected request "+r.Method+" "+r.URL.Path), nil
+}
+
+// deviceList is the answer of GET /me/player/devices: spot-go's own
+// device, the one Spotify plays on when it isn't spot-go's and isn't in
+// devices, and then devices.
+func (f *fakeAPI) deviceList() string {
+	all := []testDevice{{id: testDeviceID, name: "spot-go@laptop", kind: "Computer", volume: 50}}
+	known := func(id string) bool {
+		return slices.ContainsFunc(append(all, f.devices...), func(d testDevice) bool { return d.id == id })
+	}
+	if f.device != "" && !known(f.device) {
+		all = append(all, testDevice{id: f.device, name: f.deviceName, kind: "Smartphone", restricted: f.restricted, volume: f.volume})
+	}
+	all = append(all, f.devices...)
+	items := make([]string, len(all))
+	for i, d := range all {
+		items[i] = fmt.Sprintf(`{"id":%q,"name":%q,"type":%q,"is_active":%t,"is_restricted":%t,"volume_percent":%d,"supports_volume":true}`,
+			d.id, d.name, d.kind, d.id == f.device && f.playing != "", d.restricted, d.volume)
+	}
+	return `{"devices":[` + strings.Join(items, ",") + `]}`
+}
+
+func (f *fakeAPI) transferRequests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.transfers)
 }
 
 // likedSongsKey is how the fake API counts the requests for Liked Songs, with

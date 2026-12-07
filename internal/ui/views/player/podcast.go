@@ -673,10 +673,7 @@ func (p podcastModel) playEpisode(show showItem, ep spotify.Episode) (podcastMod
 }
 
 func (p podcastModel) startEpisode(seq int, show showItem, ep spotify.Episode) tea.Cmd {
-	var deviceID libspotify.ID
-	if p.playerDevice != nil {
-		deviceID = p.playerDevice.ID
-	}
+	deviceID := p.playDevice()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(p.ctx, playbackTimeout)

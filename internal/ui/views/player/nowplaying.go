@@ -87,7 +87,7 @@ func (m Model) playbackStarted(msg tea.Msg, uri, item libspotify.URI, info media
 	m.toggle.settled++
 	before := m.nowPlaying
 	m = m.publishCommand(item, info)
-	m.playerBar = m.playerBar.started(m.ownDevice())
+	m.playerBar = m.playerBar.started(m.playDevice())
 	return m, tea.Batch(m.broadcast(msg), m.confirmStart(before, uri, item, info.Elapsed))
 }
 

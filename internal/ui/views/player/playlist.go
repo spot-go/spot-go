@@ -730,10 +730,7 @@ func (p playlistModel) play() (playlistModel, tea.Cmd) {
 }
 
 func (p playlistModel) startPlayback(started playbackStarted, position int) tea.Cmd {
-	var deviceID libspotify.ID
-	if p.playerDevice != nil {
-		deviceID = p.playerDevice.ID
-	}
+	deviceID := p.playDevice()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(p.ctx, playbackTimeout)
@@ -754,10 +751,7 @@ func (p playlistModel) startPlayback(started playbackStarted, position int) tea.
 // spot-go plays the songs it loaded instead, from song or from the first one,
 // without a context.
 func (p playlistModel) startLikedSongs(started playbackStarted, song *spotify.PlaylistItem) tea.Cmd {
-	var deviceID libspotify.ID
-	if p.playerDevice != nil {
-		deviceID = p.playerDevice.ID
-	}
+	deviceID := p.playDevice()
 	var item libspotify.URI
 	if song != nil {
 		item = song.URI

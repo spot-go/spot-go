@@ -602,10 +602,7 @@ func (msg artistPlaybackStarted) info() media.Info {
 }
 
 func (a artistModel) startPlayback(seq int, name string, artist, album libspotify.URI) tea.Cmd {
-	var deviceID libspotify.ID
-	if a.playerDevice != nil {
-		deviceID = a.playerDevice.ID
-	}
+	deviceID := a.playDevice()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(a.ctx, playbackTimeout)
