@@ -51,7 +51,7 @@ func TestHelpListsTheCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"status", "play", "pause", "toggle", "completion", "help"} {
+	for _, c := range []string{"status", "play", "pause", "toggle", "devices", "completion", "help"} {
 		if !strings.Contains(out, "\n  "+c+" ") {
 			t.Errorf("help doesn't list %s:\n%s", c, out)
 		}
@@ -72,7 +72,7 @@ func TestShellCompletesTheCommands(t *testing.T) {
 			names = append(names, name)
 		}
 	}
-	want := "completion help pause play status toggle"
+	want := "completion devices help pause play status toggle"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("completes %q, want %s:\n%s", got, want, out)
 	}
@@ -82,6 +82,8 @@ func TestShellCompletesTheCommands(t *testing.T) {
 		{"play", "--verbose"},
 		{"pause", "--verbose"},
 		{"toggle", "--verbose"},
+		{"devices", "--json"},
+		{"devices", "--verbose"},
 	} {
 		out, err = execute(t, cobra.ShellCompRequestCmd, tt.command, "--")
 		if err != nil {

@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -71,6 +72,14 @@ type (
 		listLag    int
 		listStatus int
 		listFails  int
+		// ownListed makes Spotify list spot-go's own Soloist among the
+		// devices, as when it runs, and others are the devices it lists
+		// after the phone and spot-go's own, as JSON. transferStatus is the
+		// HTTP status of the error Spotify answers a move of the playback
+		// to another device, when not 0.
+		ownListed      bool
+		others         []string
+		transferStatus int
 
 		// unbounded has the requests whose context had no deadline: the
 		// commands give each step a timeout, as nothing else ends a request
@@ -213,11 +222,31 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		if f.listStatus != 0 && (f.listFails == 0 || lists <= f.listFails) {
 			return playbackError(r, f.listStatus, http.StatusText(f.listStatus)), nil
 		}
-		devices := `{"id":"phone","is_active":false,"name":"Pixel 7","type":"Smartphone","volume_percent":55}`
-		if f.listed() {
-			devices += `,{"id":"spot-go","is_active":false,"name":"spot-go@host","type":"Speaker","volume_percent":100}`
+		return playbackResponse(r, http.StatusOK, `{"devices":[`+strings.Join(f.devices(), ",")+`]}`), nil
+
+	case r.Method == http.MethodPut && path == "me/player":
+		var move struct {
+			DeviceIDs []string `json:"device_ids"`
+			Play      bool     `json:"play"`
 		}
-		return playbackResponse(r, http.StatusOK, `{"devices":[`+devices+`]}`), nil
+		if err := json.NewDecoder(r.Body).Decode(&move); err != nil || len(move.DeviceIDs) != 1 {
+			return playbackError(r, http.StatusBadRequest, "bad move"), nil
+		}
+		device := move.DeviceIDs[0]
+		f.requests[len(f.requests)-1] = fmt.Sprintf("%s %s play=%t", request, device, move.Play)
+		switch {
+		case f.transferStatus != 0:
+			return playbackError(r, f.transferStatus, http.StatusText(f.transferStatus)), nil
+		case !slices.ContainsFunc(f.devices(), func(d string) bool { return strings.Contains(d, fmt.Sprintf(`"id":%q`, device)) }):
+			return playbackError(r, http.StatusNotFound, "Device not found"), nil
+		}
+		f.stale, f.staleLeft = f.body(), f.lag
+		if f.device == "" {
+			// Spotify takes up there what played last.
+			f.loaded = true
+		}
+		f.device, f.playing = device, f.playing || move.Play
+		return playbackResponse(r, http.StatusNoContent, ""), nil
 
 	case r.Method == http.MethodPut && (path == "me/player/play" || path == "me/player/pause"):
 		if f.launched && device == "spot-go" && !f.listed() {
@@ -255,6 +284,19 @@ func (f *fakeWebAPI) body() string {
 		f.playing, device, kind, item)
 }
 
+// devices is the devices Spotify lists, as JSON: the phone, spot-go's own
+// Soloist once it runs, and the others.
+func (f *fakeWebAPI) devices() []string {
+	device := func(id, name, kind string, volume int) string {
+		return fmt.Sprintf(`{"id":%q,"is_active":%t,"name":%q,"type":%q,"volume_percent":%d}`, id, f.device == id, name, kind, volume)
+	}
+	devices := []string{device("phone", "Pixel 7", "Smartphone", 55)}
+	if f.listed() {
+		devices = append(devices, device("spot-go", "spot-go@host", "Speaker", 100))
+	}
+	return append(devices, f.others...)
+}
+
 // lists is how many times Spotify was asked for the devices.
 func (f *fakeWebAPI) lists() int {
 	n := 0
@@ -270,6 +312,9 @@ func (f *fakeWebAPI) lists() int {
 // devices: once it launched, and Spotify was asked for them listLag times
 // since.
 func (f *fakeWebAPI) listed() bool {
+	if f.ownListed {
+		return true
+	}
 	if !f.launched {
 		return false
 	}

@@ -180,9 +180,35 @@ Error: nothing is playing
 
 With `-v` (`--verbose`), after the command, they then show what Spotify plays, as `spot-go status` does, once Spotify reports the change. Spotify takes a moment to report it, and a few seconds when Soloist plays again after a long pause, so they wait up to 10 seconds, and then show what Spotify reports, with a warning that it doesn't report the change yet. When the change took effect, but they can't ask Spotify what plays then, as when it went through Soloist and spot-go needs you to log in again, they say so in a warning, and still exit with status 0. Before the command, as in `spot-go -v`, `-v` shows the version of spot-go.
 
+### devices (list and move)
+
+`spot-go devices` lists the devices of your account that Spotify can play on, as the Spotify app does to connect to one, and as `d` does in the player (see [Devices](#devices)): the one Spotify plays on first, marked with `*`, in the player's green on a terminal, and then the others, with their kind and their volume:
+
+```
+$ spot-go devices
+* Pixel 7          Smartphone  volume 55%
+  spot-go@macbook  Computer    volume 100%
+  Living room      Speaker     can't be controlled
+```
+
+`spot-go devices <device>` moves the playback to that device, as connecting to it does in the Spotify app: what plays goes on playing there, and a pause stays paused. Name the device in full, or by a part of its name that no other device has, in any case, or by its ID. For example, `spot-go devices pixel` moves the playback to the phone above. When more than one device has that part in its name, or none does, the command says so and fails, as it does for a device that takes no commands from apps. It prints nothing, and does nothing when Spotify plays there already. With `-v` (`--verbose`), it then shows what Spotify plays, as `play -v` does, once Spotify reports the move.
+
+The device can be spot-go's own device, `spot-go@` and the name of the computer, even when Spotify doesn't list it, as when spot-go isn't open: the command then starts Soloist, as `spot-go play` does, and that Soloist keeps running once it ends, with spot-go in the background on it. So `spot-go devices spot-go` brings what plays on your phone to the computer.
+
+`spot-go devices --json` prints the devices as JSON, in the same order, with the names of the Spotify Web API. `volume_percent` is `null` for a device that doesn't let Spotify change its volume:
+
+```json
+[
+  {"id": "...", "name": "Pixel 7", "type": "Smartphone", "is_active": true, "is_restricted": false, "volume_percent": 55},
+  {"id": "...", "name": "Living room", "type": "Speaker", "is_active": false, "is_restricted": true, "volume_percent": null}
+]
+```
+
+For example, `spot-go devices --json | jq -r '.[] | select(.is_active) | .name'` prints the name of the device Spotify plays on. As in the player, the list only has the devices that are online with your account.
+
 ### Shell completion
 
-The Homebrew cask, the AUR package, the Debian, Fedora and Alpine packages and the Nix package install the completion of bash, zsh and fish, so `spot-go <tab>` completes the commands and their flags. bash needs the `bash-completion` package. With Homebrew, zsh needs Homebrew's completions in its `fpath`, as [Homebrew's Shell Completion](https://docs.brew.sh/Shell-Completion) shows.
+The Homebrew cask, the AUR package, the Debian, Fedora and Alpine packages and the Nix package install the completion of bash, zsh and fish, so `spot-go <tab>` completes the commands and their flags, and `spot-go devices <tab>` the names of your devices, as Spotify lists them then. bash needs the `bash-completion` package. With Homebrew, zsh needs Homebrew's completions in its `fpath`, as [Homebrew's Shell Completion](https://docs.brew.sh/Shell-Completion) shows.
 
 With the install script or `go install`, `spot-go completion <shell>` writes the completion script of that shell (bash, zsh, fish or powershell), and `spot-go completion <shell> --help` shows how to load it. For example:
 
@@ -283,6 +309,8 @@ The list starts on the first device Spotify doesn't play on. `↑` and `↓`, or
 
 What you play from a tab with `enter` goes to the device Spotify plays on, as in the Spotify app: after moving the playback to your phone, a playlist you play in spot-go plays on the phone. When Spotify plays on no device, as a while after a pause, or on a device that takes no commands from apps, it plays on spot-go. While Spotify plays on another device, quitting spot-go doesn't ask whether to keep playing (see [Quitting](#quitting)).
 
+From the shell, `spot-go devices` lists the devices too, and moves the playback to one (see [devices](#devices-list-and-move)).
+
 The Spotify Web API only lists the devices that are online with your account, such as a phone with the Spotify app open, a computer running Spotify, or a speaker that is on. Unlike the Spotify app, it doesn't find the speakers and TVs of the local network that are asleep, so they show once something wakes them, such as opening Spotify on them. Some devices take no commands from apps such as spot-go: they show `can't be controlled`, and the playback can't move to them from spot-go.
 
 ## Quitting
@@ -297,13 +325,13 @@ When you quit with `ctrl+c` while Spotify plays on spot-go's device, spot-go ask
 
 To quit without the question, use `ctrl+q` or `ctrl+k`. `ctrl+q` quits right away and stops the music, as **Stop** does. `ctrl+k` quits right away and keeps the music playing, as **Keep playing** does. When Spotify plays nothing, is paused, or plays on another device, and before the player shows, `ctrl+k` quits as `ctrl+c` does then. Both work even while you type a search or a filter, where `ctrl+k` then doesn't delete the rest of the line.
 
-The next time spot-go opens the player, it finds the Soloist left playing and goes on with it, without stopping the music, so you can come back to what plays. If you quit before the player shows, or close the terminal then, that Soloist keeps playing as spot-go found it, and the media keys stay on it. The Soloist left playing keeps its build, and so does one that `spot-go play` or `spot-go toggle` started: when the build gets old, spot-go downloads a newer one the next time it opens the player and starts Soloist. If the Soloist left playing stops working, spot-go starts a new one instead. If spot-go itself crashes or is killed, Soloist can keep playing too, and the next time spot-go opens the player, it finds it the same way.
+The next time spot-go opens the player, it finds the Soloist left playing and goes on with it, without stopping the music, so you can come back to what plays. If you quit before the player shows, or close the terminal then, that Soloist keeps playing as spot-go found it, and the media keys stay on it. The Soloist left playing keeps its build, and so does one that `spot-go play`, `spot-go toggle` or `spot-go devices` started: when the build gets old, spot-go downloads a newer one the next time it opens the player and starts Soloist. If the Soloist left playing stops working, spot-go starts a new one instead. If spot-go itself crashes or is killed, Soloist can keep playing too, and the next time spot-go opens the player, it finds it the same way.
 
 Soloist writes what it does to `soloist.log` next to its binary, in spot-go's config folder (`~/Library/Application Support/spot-go/soloist` on macOS, `~/.config/spot-go/soloist` on Linux), so it can keep playing after spot-go quits. spot-go empties the file each time it starts Soloist.
 
 ### Media keys after quitting
 
-Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` started it, spot-go runs again in the background, with no window, as `spot-go background`, and keeps doing that:
+Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` or `spot-go devices` started it, spot-go runs again in the background, with no window, as `spot-go background`, and keeps doing that:
 
 - Now Playing on macOS, and the MPRIS player on Linux, show what Spotify plays, on any device, as while spot-go runs. spot-go checks it every 5 seconds while it plays, and every 15 seconds while it is paused, or less often while it can't reach Spotify.
 - The play/pause, next and previous keys, and the Now Playing controls, control Spotify on the device it plays on, as while spot-go runs. When Spotify has no active device, as a while after a pause, play resumes on Soloist.
