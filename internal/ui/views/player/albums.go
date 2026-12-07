@@ -76,6 +76,7 @@ type (
 		duration time.Duration
 		uri      libspotify.URI
 		item     libspotify.URI
+		device   libspotify.ID
 	}
 
 	albumPlaybackFailed struct {
@@ -579,16 +580,17 @@ func (a albumModel) play() (albumModel, tea.Cmd) {
 }
 
 func (a albumModel) startPlayback(started albumPlaybackStarted, position int) tea.Cmd {
-	var deviceID libspotify.ID
-	if a.playerDevice != nil {
-		deviceID = a.playerDevice.ID
-	}
+	target := a.playTarget()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(a.ctx, playbackTimeout)
 		defer cancel()
 
-		if err := a.spotifyClient.PlayContext(ctx, deviceID, started.uri, position); err != nil {
+		var err error
+		started.device, err = target.play(func(device libspotify.ID) error {
+			return a.spotifyClient.PlayContext(ctx, device, started.uri, position)
+		})
+		if err != nil {
 			return albumPlaybackFailed{started.seq, err}
 		}
 		return started

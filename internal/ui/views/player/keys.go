@@ -85,6 +85,7 @@ var (
 		{"ctrl+s", "shuffle on/off"},
 		{"ctrl+r", "next repeat mode"},
 		{"l", "like/unlike the song or episode"},
+		{"d", "switch the device Spotify plays on"},
 	}
 
 	generalKeys = []playerHint{

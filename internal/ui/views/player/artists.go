@@ -89,6 +89,7 @@ type (
 		name   string
 		artist libspotify.URI
 		uri    libspotify.URI
+		device libspotify.ID
 	}
 
 	artistPlaybackFailed struct {
@@ -602,27 +603,26 @@ func (msg artistPlaybackStarted) info() media.Info {
 }
 
 func (a artistModel) startPlayback(seq int, name string, artist, album libspotify.URI) tea.Cmd {
-	var deviceID libspotify.ID
-	if a.playerDevice != nil {
-		deviceID = a.playerDevice.ID
-	}
+	target := a.playTarget()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(a.ctx, playbackTimeout)
 		defer cancel()
 
-		var err error
 		uri := artist
-		if album == "" {
-			err = a.spotifyClient.PlayArtist(ctx, deviceID, artist)
-		} else {
+		if album != "" {
 			uri = album
-			err = a.spotifyClient.PlayContext(ctx, deviceID, album, 0)
 		}
+		device, err := target.play(func(device libspotify.ID) error {
+			if album == "" {
+				return a.spotifyClient.PlayArtist(ctx, device, artist)
+			}
+			return a.spotifyClient.PlayContext(ctx, device, album, 0)
+		})
 		if err != nil {
 			return artistPlaybackFailed{seq, err}
 		}
-		return artistPlaybackStarted{seq: seq, name: name, artist: artist, uri: uri}
+		return artistPlaybackStarted{seq: seq, name: name, artist: artist, uri: uri, device: device}
 	}
 }
 

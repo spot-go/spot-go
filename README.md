@@ -208,7 +208,7 @@ The commands and spot-go share the Spotify login spot-go saves in `settings.json
 - `←` and `→` switch tabs: Queue, Search, Playlists, Podcasts, Artists and Albums. spot-go opens on the Queue tab.
 - `↑` and `↓` move in the focused list, `pgup` and `pgdown` move a page, and `home` and `end` go to its first and last item.
 - `tab` moves between the list on the left and the list on the right: the songs of the selected playlist or album, the episodes of the selected podcast, or the albums of the selected artist.
-- `enter` plays the selected playlist or album from the start, the newest episode of the selected podcast, the selected artist, or the selected song, episode or album. On the Queue tab, it skips to the selected song or episode (see [Queue](#queue)).
+- `enter` plays the selected playlist or album from the start, the newest episode of the selected podcast, the selected artist, or the selected song, episode or album, on the device Spotify plays on, as the Spotify app does, or on spot-go when Spotify plays on no device (see [Devices](#devices)). On the Queue tab, it skips to the selected song or episode (see [Queue](#queue)).
 - `/` filters the list on the left. The matches keep the order of the list. On the Search tab, `/` types a search (see [Search](#search)).
 - `r` reloads the list on the right.
 - `s` changes the order of the list on the left: playlists (see [Playlist order](#playlist-order)), podcasts (see [Podcasts](#podcasts)), artists (see [Artists](#artists)) or albums (see [Albums](#albums)).
@@ -218,6 +218,7 @@ The commands and spot-go share the Spotify login spot-go saves in `settings.json
 - `+` (or `=`) and `-` raise and lower the Spotify volume by 5% on the device Spotify is playing on, whether that is spot-go or another device. They don't change the volume of the computer. Some devices, such as some TVs and speakers, don't let Spotify change their volume.
 - `ctrl+s` turns shuffle on and off, and `ctrl+r` goes through the repeat modes as in the Spotify app: repeat the playlist, album or podcast, repeat the song or episode, and no repeat. On spot-go's device they go through Soloist, and on other devices through the Spotify Web API.
 - `l` likes the song the player shows, adding it to Liked Songs, or unlikes it when it is liked, as `+` and `✓` do in the Spotify app. An episode goes to Your Episodes instead (see [Liked Songs](#liked-songs)).
+- `d` lists the devices Spotify can play on, such as your phone or a speaker, and `enter` moves the playback to the selected one, as connecting to a device does in the Spotify app (see [Devices](#devices)).
 - `ctrl+c` quits. While Spotify plays on spot-go, spot-go first asks whether the music keeps playing (see [Quitting](#quitting)).
 - `ctrl+q` quits right away and stops the music, without asking.
 - `ctrl+k` quits right away and keeps the music playing, without asking (see [Quitting](#quitting)).
@@ -262,6 +263,27 @@ The player at the bottom of the window shows what Spotify is playing on any devi
 A change made with these keys, such as a new repeat mode, a song added to Liked Songs, or why the volume or the position couldn't change, shows on the right of the first row for 3 seconds. While a tab starts something, the first row says so, and if it fails, why.
 
 In windows shorter than 16 lines, the player shrinks to the bottom line of the frame: the song or episode with its `✓` or `+`, a shorter progress bar, shuffle, repeat and the volume. The keys that control Spotify then show, as many as fit, under the list on the right, after the keys of the tab and `? keys`.
+
+## Devices
+
+`d` lists the devices of your account that Spotify can play on, as the Spotify app does to connect to a device: the one Spotify plays on first, under Current device, with the equalizer of the player, and then the others, with their kind, such as Computer, Smartphone or Speaker. spot-go's own device is `spot-go@` and the name of the computer.
+
+```
+╭─ Devices ───────────────────────────────────────────╮
+│  Current device                                     │
+│ ▂▅▃ Pixel 7         Smartphone                      │
+│                                                     │
+│  Other devices                                      │
+│     spot-go@laptop  Computer                        │
+│     Living room     Speaker     can't be controlled │
+╰─ ↑/↓ move • enter switch • r reload • esc close ────╯
+```
+
+The list starts on the first device Spotify doesn't play on. `↑` and `↓`, or `home` and `end`, move in it, and `enter` moves the playback to the selected device: what plays goes on playing there, and a pause stays paused. The list then closes, and the player says `Switched to` the device for 3 seconds, and then shows its name on the right of its first row, or nothing for spot-go's, and its volume on its second row. If Spotify refuses the move, the list says why. `r` loads the devices again, and `d` or `esc` closes the list. The keys that control Spotify keep working under the list, and the keys of the tab under it do nothing until it closes.
+
+What you play from a tab with `enter` goes to the device Spotify plays on, as in the Spotify app: after moving the playback to your phone, a playlist you play in spot-go plays on the phone. When Spotify plays on no device, as a while after a pause, or on a device that takes no commands from apps, it plays on spot-go. While Spotify plays on another device, quitting spot-go doesn't ask whether to keep playing (see [Quitting](#quitting)).
+
+The Spotify Web API only lists the devices that are online with your account, such as a phone with the Spotify app open, a computer running Spotify, or a speaker that is on. Unlike the Spotify app, it doesn't find the speakers and TVs of the local network that are asleep, so they show once something wakes them, such as opening Spotify on them. Some devices take no commands from apps such as spot-go: they show `can't be controlled`, and the playback can't move to them from spot-go.
 
 ## Quitting
 

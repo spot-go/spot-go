@@ -104,6 +104,7 @@ type (
 		duration time.Duration
 		uri      libspotify.URI
 		item     libspotify.URI
+		device   libspotify.ID
 	}
 
 	playbackFailed struct {
@@ -730,16 +731,17 @@ func (p playlistModel) play() (playlistModel, tea.Cmd) {
 }
 
 func (p playlistModel) startPlayback(started playbackStarted, position int) tea.Cmd {
-	var deviceID libspotify.ID
-	if p.playerDevice != nil {
-		deviceID = p.playerDevice.ID
-	}
+	target := p.playTarget()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(p.ctx, playbackTimeout)
 		defer cancel()
 
-		if err := p.spotifyClient.PlayContext(ctx, deviceID, started.uri, position); err != nil {
+		var err error
+		started.device, err = target.play(func(device libspotify.ID) error {
+			return p.spotifyClient.PlayContext(ctx, device, started.uri, position)
+		})
+		if err != nil {
 			return playbackFailed{started.seq, err}
 		}
 		return started
@@ -754,10 +756,7 @@ func (p playlistModel) startPlayback(started playbackStarted, position int) tea.
 // spot-go plays the songs it loaded instead, from song or from the first one,
 // without a context.
 func (p playlistModel) startLikedSongs(started playbackStarted, song *spotify.PlaylistItem) tea.Cmd {
-	var deviceID libspotify.ID
-	if p.playerDevice != nil {
-		deviceID = p.playerDevice.ID
-	}
+	target := p.playTarget()
 	var item libspotify.URI
 	if song != nil {
 		item = song.URI
@@ -768,13 +767,17 @@ func (p playlistModel) startLikedSongs(started playbackStarted, song *spotify.Pl
 		ctx, cancel := context.WithTimeout(p.ctx, playbackTimeout)
 		defer cancel()
 
-		err := p.spotifyClient.PlayContextFrom(ctx, deviceID, started.uri, item)
-		var apiErr libspotify.Error
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && len(songs) > 0 {
-			if err = p.spotifyClient.PlaySongs(ctx, deviceID, songs); err == nil {
-				started.uri = ""
+		var err error
+		started.device, err = target.play(func(device libspotify.ID) error {
+			err := p.spotifyClient.PlayContextFrom(ctx, device, started.uri, item)
+			var apiErr libspotify.Error
+			if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && len(songs) > 0 {
+				if err = p.spotifyClient.PlaySongs(ctx, device, songs); err == nil {
+					started.uri = ""
+				}
 			}
-		}
+			return err
+		})
 		if err != nil {
 			return playbackFailed{started.seq, err}
 		}
