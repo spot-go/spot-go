@@ -34,36 +34,53 @@ func fakeDevices(t *testing.T, own *fakeSoloist, api *fakeWebAPI) *playbackHarne
 }
 
 func TestWriteDevices(t *testing.T) {
+	devices := func(devices ...spotify.Device) []switchTarget {
+		targets := make([]switchTarget, len(devices))
+		for i, d := range devices {
+			targets[i] = switchTarget{Device: d}
+		}
+		return targets
+	}
+	tens := devices(slices.Repeat([]spotify.Device{{ID: "echo", Name: "Echo", Type: "Speaker"}}, 10)...)
+	tens[0].Active = true
+
 	for _, tt := range []struct {
 		name    string
-		devices []spotify.Device
+		targets []switchTarget
 		want    string
 	}{
 		{"none", nil, noDevicesFound + "\n"},
 		{
 			"some",
-			[]spotify.Device{
-				{ID: "phone", Name: "Pixel 7", Type: "Smartphone", Active: true, Volume: 55, SupportsVolume: true},
-				{ID: "mac", Name: "spot-go@macbook", Type: "Computer", Volume: 100, SupportsVolume: true},
-				{ID: "tv", Name: "Living room", Type: "Speaker", Restricted: true, Volume: 20, SupportsVolume: true},
-				{ID: "echo", Name: "Echo", Type: "Speaker"},
-				{Name: "Unnamed ID", Type: "TV"},
-				{ID: "kitchen", Name: "客厅\x1b[31m", Type: "Speaker"},
-				{ID: "bare"},
-			},
-			`* Pixel 7          Smartphone  volume 55%
-  spot-go@macbook  Computer    volume 100%
-  Living room      Speaker     can't be controlled
-  Echo             Speaker
-  Unnamed ID       TV          can't be controlled
-  客厅 [31m        Speaker
-  bare
+			append(devices(
+				spotify.Device{ID: "phone", Name: "Pixel 7", Type: "Smartphone", Active: true, Volume: 55, SupportsVolume: true},
+				spotify.Device{ID: "mac", Name: "spot-go@macbook", Type: "Computer", Volume: 100, SupportsVolume: true},
+				spotify.Device{ID: "tv", Name: "Living room", Type: "Speaker", Restricted: true, Volume: 20, SupportsVolume: true},
+				spotify.Device{ID: "echo", Name: "Echo", Type: "Speaker"},
+				spotify.Device{Name: "Unnamed ID", Type: "TV"},
+				spotify.Device{ID: "kitchen", Name: "客厅\x1b[31m", Type: "Speaker"},
+				spotify.Device{ID: "bare"},
+			), switchTarget{Device: spotify.Device{Name: "spot-go@host", Type: "Computer"}, start: true}),
+			`1 * Pixel 7          Smartphone  volume 55%
+2   spot-go@macbook  Computer    volume 100%
+3   Living room      Speaker     can't be controlled
+4   Echo             Speaker
+5   Unnamed ID       TV          can't be controlled
+6   客厅 [31m        Speaker
+7   bare
+8   spot-go@host     Computer    not running
 `,
+		},
+		{
+			"ten", tens,
+			" 1 * Echo  Speaker\n" +
+				" 2   Echo  Speaker\n 3   Echo  Speaker\n 4   Echo  Speaker\n 5   Echo  Speaker\n" +
+				" 6   Echo  Speaker\n 7   Echo  Speaker\n 8   Echo  Speaker\n 9   Echo  Speaker\n10   Echo  Speaker\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var b bytes.Buffer
-			if err := writeDevices(&b, tt.devices); err != nil {
+			if err := writeDevices(&b, tt.targets); err != nil {
 				t.Fatal(err)
 			}
 			if got := ansi.Strip(b.String()); got != tt.want {
@@ -74,7 +91,7 @@ func TestWriteDevices(t *testing.T) {
 }
 
 func TestWriteDevicesColorsTheActiveOneOnlyOnATerminal(t *testing.T) {
-	devices := []spotify.Device{{ID: "phone", Name: "Pixel 7", Type: "Smartphone", Active: true}}
+	devices := []switchTarget{{Device: spotify.Device{ID: "phone", Name: "Pixel 7", Type: "Smartphone", Active: true}}}
 	const green = "\x1b[38;2;29;185;84m*"
 	for _, tt := range []struct {
 		name   string
@@ -94,7 +111,7 @@ func TestWriteDevicesColorsTheActiveOneOnlyOnATerminal(t *testing.T) {
 			if colored := strings.Contains(got, green); colored != tt.colors || !tt.colors && strings.Contains(got, "\x1b[3") {
 				t.Fatalf("devices = %q, want colors: %v", got, tt.colors)
 			}
-			if want := "* Pixel 7  Smartphone\n"; ansi.Strip(got) != want {
+			if want := "1 * Pixel 7  Smartphone\n"; ansi.Strip(got) != want {
 				t.Fatalf("devices = %q, want %q", ansi.Strip(got), want)
 			}
 		})
@@ -141,14 +158,23 @@ func TestWriteDevicesJSON(t *testing.T) {
 
 func TestDevicesListsTheActiveOneFirst(t *testing.T) {
 	for _, tt := range []struct {
+		name string
+		own  *fakeSoloist
 		args []string
 		want string
+		// asks is how many times the command asked spot-go's own Soloist
+		// whether it runs.
+		asks int
 	}{
-		{[]string{"devices"}, `* spot-go@host  Speaker     volume 100%
-  Pixel 7       Smartphone  volume 55%
-  Living room   TV          can't be controlled
-`},
-		{[]string{"devices", "--json"}, `[
+		{"spot-go runs", ownState(true, soloist.Playing), []string{"devices"}, `1 * spot-go@host  Speaker     volume 100%
+2   Pixel 7       Smartphone  volume 55%
+3   Living room   TV          can't be controlled
+`, 1},
+		{"spot-go doesn't run", notRunning(), []string{"devices"}, `1 * spot-go@host  Speaker     not running
+2   Pixel 7       Smartphone  volume 55%
+3   Living room   TV          can't be controlled
+`, 1},
+		{"JSON", ownState(true, soloist.Playing), []string{"devices", "--json"}, `[
   {
     "id": "spot-go",
     "name": "spot-go@host",
@@ -174,11 +200,11 @@ func TestDevicesListsTheActiveOneFirst(t *testing.T) {
     "volume_percent": null
   }
 ]
-`},
+`, 0},
 	} {
-		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			api := &fakeWebAPI{device: "spot-go", playing: true, loaded: true, ownListed: true, others: []string{livingRoom}}
-			h := fakeDevices(t, ownState(true, soloist.Playing), api)
+			h := fakeDevices(t, tt.own, api)
 
 			out, errOut, err := executeSplit(t, tt.args...)
 			if err != nil || errOut != "" {
@@ -187,11 +213,24 @@ func TestDevicesListsTheActiveOneFirst(t *testing.T) {
 			if out != tt.want {
 				t.Errorf("spot-go %s wrote\n%s\nwant\n%s", strings.Join(tt.args, " "), out, tt.want)
 			}
-			if sent := api.sent(); len(sent) != 0 || h.logins != 1 || len(h.own.calls) != 0 {
-				t.Errorf("spot-go %s sent %v, logged in %d times and did %v to Soloist, want only a login",
-					strings.Join(tt.args, " "), sent, h.logins, h.own.calls)
+			if sent := api.sent(); len(sent) != 0 || h.logins != 1 || len(h.own.calls) != tt.asks {
+				t.Errorf("spot-go %s sent %v, logged in %d times and did %v to Soloist, want only a login, and %d asks to Soloist",
+					strings.Join(tt.args, " "), sent, h.logins, h.own.calls, tt.asks)
 			}
 		})
+	}
+}
+
+func TestDevicesListsSpotGoWhenSpotifyDoesnt(t *testing.T) {
+	api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
+	fakeDevices(t, notRunning(), api)
+
+	out, _, err := executeSplit(t, "devices")
+	want := `1 * Pixel 7       Smartphone  volume 55%
+2   spot-go@host  Computer    not running
+`
+	if err != nil || out != want {
+		t.Fatalf("spot-go devices = %v, wrote\n%s\nwant\n%s", err, out, want)
 	}
 }
 
@@ -239,9 +278,19 @@ func TestDevicesMovesThePlayback(t *testing.T) {
 			[]string{"pixel"}, "PUT me/player phone play=false",
 		},
 		{
+			"by number, as devices lists them", notRunning(),
+			&fakeWebAPI{device: "phone", playing: true, loaded: true, others: []string{livingRoom, pixel8}},
+			[]string{"3"}, "PUT me/player pixel8 play=true",
+		},
+		{
+			"by number, with spot-go first", ownState(true, soloist.Playing),
+			&fakeWebAPI{device: "spot-go", playing: true, loaded: true, ownListed: true, others: []string{pixel8}},
+			[]string{"3"}, "PUT me/player pixel8 play=true",
+		},
+		{
 			"to a device in the middle of the list", notRunning(),
 			&fakeWebAPI{device: "phone", playing: true, loaded: true, others: []string{livingRoom, pixel8}},
-			[]string{"8"}, "PUT me/player pixel8 play=true",
+			[]string{"xel 8"}, "PUT me/player pixel8 play=true",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -300,6 +349,12 @@ func TestDevicesFailsToMoveThePlayback(t *testing.T) {
 	}{
 		{"no match", playing(), []string{"kitchen"}, `no device matches "kitchen": spot-go devices lists them`, nil},
 		{"no name", playing(), []string{" "}, "name the device to move the playback to", nil},
+		{"a number past the list", playing(), []string{"3"}, "no device number 3: spot-go devices lists 2", nil},
+		{"number 0", playing(), []string{"0"}, "no device number 0: spot-go devices lists 2", nil},
+		{
+			"a number of a device that takes no commands", &fakeWebAPI{device: "phone", playing: true, loaded: true, others: []string{livingRoom}},
+			[]string{"2"}, "Spotify doesn't let apps control Living room", nil,
+		},
 		{
 			"two matches", &fakeWebAPI{device: "phone", playing: true, loaded: true, others: []string{pixel8}}, []string{"pixel"},
 			`"pixel" matches 2 devices, "Pixel 7", "Pixel 8": name one in full, or by its ID, from spot-go devices --json`, nil,
@@ -366,6 +421,10 @@ func TestDevicesStartsSoloistToMoveThePlaybackToIt(t *testing.T) {
 			// Spotify lists the Soloist that stopped a while longer.
 			"listed", &fakeWebAPI{device: "phone", playing: true, loaded: true, ownListed: true},
 			false, nil, []string{"spot-go"}, "PUT me/player spot-go play=true", "", 2,
+		},
+		{
+			"by number", &fakeWebAPI{device: "phone", playing: true, loaded: true, others: []string{pixel8}},
+			false, nil, []string{"3"}, "PUT me/player spot-go play=true", "", 2,
 		},
 		{
 			"with no device ID yet", &fakeWebAPI{device: "phone", playing: true, loaded: true},

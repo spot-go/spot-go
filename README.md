@@ -182,20 +182,20 @@ With `-v` (`--verbose`), after the command, they then show what Spotify plays, a
 
 ### devices (list and move)
 
-`spot-go devices` lists the devices of your account that Spotify can play on, as the Spotify app does to connect to one, and as `d` does in the player (see [Devices](#devices)): the one Spotify plays on first, marked with `*`, in the player's green on a terminal, and then the others, with their kind and their volume:
+`spot-go devices` lists the devices of your account that Spotify can play on, as the Spotify app does to connect to one, and as `d` does in the player (see [Devices](#devices)), numbered: the one Spotify plays on first, marked with `*`, in the player's green on a terminal, and then the others, with their kind and their volume. spot-go's own device, `spot-go@` and the name of the computer, shows `not running` while its Soloist doesn't run on this computer, as when spot-go isn't open:
 
 ```
 $ spot-go devices
-* Pixel 7          Smartphone  volume 55%
-  spot-go@macbook  Computer    volume 100%
-  Living room      Speaker     can't be controlled
+1 * Pixel 7          Smartphone  volume 55%
+2   Living room      Speaker     can't be controlled
+3   spot-go@macbook  Computer    not running
 ```
 
-`spot-go devices <device>` moves the playback to that device, as connecting to it does in the Spotify app: what plays goes on playing there, and a pause stays paused. Name the device in full, or by a part of its name that no other device has, in any case, or by its ID. For example, `spot-go devices pixel` moves the playback to the phone above. When more than one device has that part in its name, or none does, the command says so and fails, as it does for a device that takes no commands from apps. It prints nothing, and does nothing when Spotify plays there already. With `-v` (`--verbose`), it then shows what Spotify plays, as `play -v` does, once Spotify reports the move.
+`spot-go devices <device>` moves the playback to that device, as connecting to it does in the Spotify app: what plays goes on playing there, and a pause stays paused. Give the number the list shows, or name the device in full, or by a part of its name that no other device has, in any case, or by its ID. For example, `spot-go devices 3` or `spot-go devices macbook` moves the playback to the computer above. The numbers follow the list, so the one Spotify plays on is always 1, and the others move when the playback does: list the devices again before you pick another one by number. A number always picks by number, so name a device such as `Pixel 7` by more than its digits. When more than one device has that part in its name, or none does, the command says so and fails, as it does for a device that takes no commands from apps. It prints nothing, and does nothing when Spotify plays there already. With `-v` (`--verbose`), it then shows what Spotify plays, as `play -v` does, once Spotify reports the move.
 
-The device can be spot-go's own device, `spot-go@` and the name of the computer, even when Spotify doesn't list it, as when spot-go isn't open: the command then starts Soloist, as `spot-go play` does, and that Soloist keeps running once it ends, with spot-go in the background on it. So `spot-go devices spot-go` brings what plays on your phone to the computer.
+Moving the playback to spot-go's own device while its Soloist doesn't run starts Soloist, as `spot-go play` does, and that Soloist keeps running once the command ends, with spot-go in the background on it. So `spot-go devices spot-go` brings what plays on your phone to the computer.
 
-`spot-go devices --json` prints the devices as JSON, in the same order, with the names of the Spotify Web API. `volume_percent` is `null` for a device that doesn't let Spotify change its volume:
+`spot-go devices --json` prints the devices as JSON, as Spotify lists them, in the same order but with no numbers, and without spot-go's own device while Spotify doesn't list it. The names follow the Spotify Web API. `volume_percent` is `null` for a device that doesn't let Spotify change its volume:
 
 ```json
 [

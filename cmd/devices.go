@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,8 +48,10 @@ const (
 	// noDevicesFound is what devices writes when Spotify lists none.
 	noDevicesFound = "No devices found: open Spotify on a phone, a computer or a speaker, or run spot-go"
 	// cantBeControlled is what devices writes, as the player's list does,
-	// for a device that takes no commands from the Web API.
+	// for a device that takes no commands from the Web API, and notRunningNote
+	// for spot-go's own device while its Soloist doesn't run.
 	cantBeControlled = "can't be controlled"
+	notRunningNote   = "not running"
 	// completeTimeout is how long the shell completion of devices waits for
 	// Spotify to list them.
 	completeTimeout = 5 * time.Second
@@ -64,22 +67,23 @@ var (
 		Use:   "devices [device]",
 		Short: "List the devices Spotify can play on, or move the playback to one",
 		Long: `List the devices of your account that Spotify can play on, as the Spotify
-app does to connect to one: the one Spotify plays on first, marked with *,
-and then the others, with their kind, such as Computer, Smartphone or
-Speaker, and their volume. spot-go's own device is spot-go@ and the name of
-the computer. Devices that take no commands from apps show "can't be
-controlled".
+app does to connect to one, numbered: the one Spotify plays on first, marked
+with *, and then the others, with their kind, such as Computer, Smartphone
+or Speaker, and their volume. spot-go's own device is spot-go@ and the name
+of the computer, and it shows "not running" while its Soloist doesn't run
+on this computer, as when spot-go isn't open. Devices that take no commands
+from apps show "can't be controlled".
 
 With a device, it moves the playback there, as connecting to a device does
 in the Spotify app: what plays goes on playing there, and a pause stays
-paused. Name the device in full, or by a part of its name that no other
-device has, in any case, or by its ID, from --json. Moving the playback to
-spot-go's own device while its Soloist doesn't run on this computer starts
-one, as play does, which keeps running once the command ends, with spot-go
-in the background. It prints nothing, and does nothing when Spotify plays
-there already. With -v, it then shows what Spotify plays, as status does,
-once Spotify reports the move, or after 10 seconds what Spotify reports
-then, with a warning.
+paused. Give the number the list shows, or name the device in full, or by a
+part of its name that no other device has, in any case, or by its ID, from
+--json. Moving the playback to spot-go's own device while its Soloist
+doesn't run starts one, as play does, which keeps running once the command
+ends, with spot-go in the background. It prints nothing, and does nothing
+when Spotify plays there already. With -v, it then shows what Spotify
+plays, as status does, once Spotify reports the move, or after 10 seconds
+what Spotify reports then, with a warning.
 
 The Spotify Web API only lists the devices that are online with your
 account: unlike the Spotify app, it doesn't find the speakers and TVs of
@@ -88,6 +92,7 @@ the local network that are asleep.
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,
 		Example: `  spot-go devices
+  spot-go devices 2
   spot-go devices "Pixel 7"
   spot-go devices pixel -v
   spot-go devices --json | jq -r '.[] | select(.is_active) | .name'`,
@@ -116,7 +121,8 @@ func init() {
 }
 
 // listDevices writes the devices Spotify can play on, the one it plays on
-// first, for people to read, or as JSON.
+// first, for people to read, numbered, with spot-go's own device when
+// Spotify doesn't list it, or as JSON, as Spotify lists them.
 func listDevices(cmd *cobra.Command, asJSON bool) error {
 	return spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
 		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -125,12 +131,21 @@ func listDevices(cmd *cobra.Command, asJSON bool) error {
 		if err != nil {
 			return fmt.Errorf("fail to list your Spotify devices: %w", err)
 		}
-		devices = activeFirst(devices)
 		if asJSON {
-			return writeDevicesJSON(cmd.OutOrStdout(), devices)
+			return writeDevicesJSON(cmd.OutOrStdout(), activeFirst(devices))
 		}
-		return writeDevices(colorWriter(cmd.OutOrStdout(), os.Environ()), devices)
+		targets := switchTargets(devices, ownRunning(ctx))
+		return writeDevices(colorWriter(cmd.OutOrStdout(), os.Environ()), targets)
 	})
+}
+
+// ownRunning reports whether spot-go's own Soloist runs on this computer,
+// or may run, as when it doesn't answer within ownTimeout.
+func ownRunning(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, ownTimeout)
+	defer cancel()
+	_, err := ownSoloist.State(ctx)
+	return !errors.Is(err, soloist.ErrNotRunning)
 }
 
 // activeFirst is devices with the one Spotify plays on first, as the player
@@ -149,40 +164,45 @@ func activeFirst(devices []spotify.Device) []spotify.Device {
 	return sorted
 }
 
-// writeDevices writes devices for people to read, one line for each, in
-// columns: a * for the one Spotify plays on, the name, the kind, such as
-// Smartphone, and the volume, or that it can't be controlled, as the
-// README shows. The * is green, which w drops when the output can't show
-// it, as a colorprofile.Writer does.
-func writeDevices(w io.Writer, devices []spotify.Device) error {
-	if len(devices) == 0 {
+// writeDevices writes targets for people to read, one line for each, in
+// columns: its number, from 1, a * for the one Spotify plays on, the name,
+// the kind, such as Smartphone, and the volume, or that it can't be
+// controlled, or that spot-go's own Soloist doesn't run, as the README
+// shows. The * is green, which w drops when the output can't show it, as a
+// colorprofile.Writer does.
+func writeDevices(w io.Writer, targets []switchTarget) error {
+	if len(targets) == 0 {
 		_, err := io.WriteString(w, noDevicesFound+"\n")
 		return err
 	}
 
-	rows := make([][3]string, len(devices))
+	rows := make([][3]string, len(targets))
 	nameWidth, typeWidth := 0, 0
-	for i, d := range devices {
+	for i, t := range targets {
 		about := ""
 		switch {
-		case !controllable(d):
+		case t.start:
+			about = notRunningNote
+		case !controllable(t.Device):
 			about = cantBeControlled
-		case d.SupportsVolume:
-			about = fmt.Sprintf("volume %d%%", d.Volume)
+		case t.SupportsVolume:
+			about = fmt.Sprintf("volume %d%%", t.Volume)
 		}
-		rows[i] = [3]string{deviceName(d), printable(d.Type), about}
+		rows[i] = [3]string{deviceName(t.Device), printable(t.Type), about}
 		nameWidth = max(nameWidth, ansi.StringWidth(rows[i][0]))
 		typeWidth = max(typeWidth, ansi.StringWidth(rows[i][1]))
 	}
 
+	numberWidth := len(strconv.Itoa(len(targets)))
 	active := lipgloss.NewStyle().Foreground(styles.LipglossColorForegroundGreenSpotify).Render("*")
 	var b strings.Builder
-	for i, d := range devices {
+	for i, t := range targets {
 		marker := " "
-		if d.Active {
+		if t.Active {
 			marker = active
 		}
-		line := marker + " " + padded(rows[i][0], nameWidth) + "  " + padded(rows[i][1], typeWidth) + "  " + rows[i][2]
+		line := fmt.Sprintf("%*d %s ", numberWidth, i+1, marker) +
+			padded(rows[i][0], nameWidth) + "  " + padded(rows[i][1], typeWidth) + "  " + rows[i][2]
 		b.WriteString(strings.TrimRight(line, " ") + "\n")
 	}
 	_, err := io.WriteString(w, b.String())
@@ -248,10 +268,7 @@ func moveToOnce(cmd *cobra.Command, name string, verbose bool) error {
 	if err := waitStart(cmd.Context()); err != nil {
 		return fmt.Errorf("fail to wait for Soloist: %w", err)
 	}
-	stateCtx, cancel := context.WithTimeout(cmd.Context(), ownTimeout)
-	_, err := ownSoloist.State(stateCtx)
-	cancel()
-	ownRuns := !errors.Is(err, soloist.ErrNotRunning)
+	ownRuns := ownRunning(cmd.Context())
 
 	var (
 		status spotify.Status
@@ -260,7 +277,7 @@ func moveToOnce(cmd *cobra.Command, name string, verbose bool) error {
 		moved, reported bool
 		left            error
 	)
-	err = spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
+	err := spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
 		var (
 			to  switchTarget
 			err error
@@ -366,8 +383,9 @@ func switchTargets(devices []spotify.Device, ownRuns bool) []switchTarget {
 }
 
 // findTarget finds the device name names among targets: the one with that
-// ID, or else that name, in any case, or else the only one whose name has
-// name in it, in any case. It fails when none does, or more than one does.
+// ID, or else the one with that number, from 1, as devices lists them, or
+// else that name, in any case, or else the only one whose name has name in
+// it, in any case. It fails when none does, or more than one does.
 func findTarget(targets []switchTarget, name string) (switchTarget, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -377,6 +395,13 @@ func findTarget(targets []switchTarget, name string) (switchTarget, error) {
 		if t.ID != "" && string(t.ID) == name {
 			return t, nil
 		}
+	}
+	if strings.Trim(name, "0123456789") == "" {
+		n, err := strconv.Atoi(name)
+		if err != nil || n < 1 || n > len(targets) {
+			return switchTarget{}, fmt.Errorf("no device number %s: spot-go devices lists %d", name, len(targets))
+		}
+		return targets[n-1], nil
 	}
 	var exact, partial []switchTarget
 	for _, t := range targets {
@@ -458,10 +483,7 @@ func completeDevices(cmd *cobra.Command, args []string, toComplete string) ([]co
 		if err != nil {
 			return err
 		}
-		stateCtx, cancel := context.WithTimeout(ctx, ownTimeout)
-		_, err = ownSoloist.State(stateCtx)
-		cancel()
-		for _, t := range switchTargets(devices, !errors.Is(err, soloist.ErrNotRunning)) {
+		for _, t := range switchTargets(devices, ownRunning(ctx)) {
 			if controllable(t.Device) || t.start {
 				names = append(names, cobra.CompletionWithDesc(deviceName(t.Device), printable(t.Type)))
 			}
