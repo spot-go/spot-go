@@ -234,6 +234,27 @@ func TestPollsRightAfterASwitchKeepTheNewDevice(t *testing.T) {
 	h.dontWantPlayerRow(0, " on ")
 }
 
+func TestVolumeAndModesRightAfterASwitchGoToTheNewDevice(t *testing.T) {
+	api := soWhatWithDevices()
+	h := newHarnessWith(t, api, 120, 40)
+	h.send(pollPlayback{})
+	h.send(key("d"))
+	h.send(key("enter"))
+	h.wantPlayerRow(0, "on Pixel 7")
+
+	// Spotify can take a moment to report the move.
+	h.api.set(func(f *fakeAPI) { f.reportedDevice, f.reportedName = testDeviceID, "spot-go@laptop" })
+	h.send(key("+"))
+	h.send(key("ctrl+s"))
+
+	// From the volume of the phone, not spot-go's 50%.
+	h.wantVolumes("pixel", "85")
+	h.wantModes("shuffle=true")
+	if got := api.soloistModeRequests(); len(got) != 0 {
+		t.Fatalf("Soloist mode changes = %q, want none: Spotify plays on the phone", got)
+	}
+}
+
 func TestSwitchConfirmsTheNewDevice(t *testing.T) {
 	api := soWhatWithDevices()
 	api.shuffle = true
@@ -270,6 +291,49 @@ func TestSwitchFailureShowsInTheList(t *testing.T) {
 	h.wantNoDevices()
 	h.wantPlayerRow(0, "Fail to switch to Pixel 7: Device not found")
 	h.wantTransfers("pixel play=true", "pixel play=true")
+}
+
+func TestSwitchLeavesAListOpenedAgainOpen(t *testing.T) {
+	h := newHarnessWith(t, soWhatWithDevices(), 120, 40)
+	h.send(pollPlayback{})
+	h.holdTimers = true
+	h.send(key("d"))
+	// A move to the phone that Spotify takes long to answer.
+	m := h.player()
+	m.deviceSwitch = deviceSwitch{seq: 7, busy: true, device: m.devices.devices[m.devices.cursor], opens: m.devices.opens}
+	h.model = m
+
+	h.send(key("d"))
+	h.send(key("d"))
+	lists := 0
+	h.api.set(func(f *fakeAPI) { lists = f.deviceRequests })
+	h.api.set(func(f *fakeAPI) { f.device, f.deviceName = "pixel", "Pixel 7" })
+	h.send(deviceSwitched{seq: 7, device: m.deviceSwitch.device})
+
+	h.wantDevices("Pixel 7")
+	h.api.set(func(f *fakeAPI) { lists = f.deviceRequests - lists })
+	if lists != 1 {
+		t.Fatalf("listed the devices %d times after the move, want once more", lists)
+	}
+	if got := h.player().devices.devices[0]; got.ID != "pixel" || !got.Active {
+		t.Fatalf("first device = %+v, want the phone, where Spotify plays now", got)
+	}
+	h.wantPlayerRow(0, "Switched to Pixel 7")
+}
+
+func TestDevicesWithoutANameShowTheirID(t *testing.T) {
+	api := soWhatOnSpotGo()
+	api.devices = []testDevice{{id: "abc123", kind: "Speaker"}}
+	h := newHarnessWith(t, api, 120, 40)
+	h.send(pollPlayback{})
+	h.holdTimers = true
+
+	h.send(key("d"))
+	h.wantDevices("abc123")
+	h.send(key("enter"))
+
+	h.wantTransfers("abc123 play=true")
+	h.wantPlayerRow(0, "Switched to abc123")
 }
 
 func TestRestrictedDevicesCantBeChosen(t *testing.T) {

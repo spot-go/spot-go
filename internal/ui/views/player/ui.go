@@ -303,7 +303,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			// While a search or a filter is typed, ? is typed too.
 			if !m.activeCapturesInput() {
 				m.keyList = keyList{open: true}
-				m.devices = devicePicker{seq: m.devices.seq}
+				m.devices = m.devices.closed()
 				return m, nil
 			}
 		}
