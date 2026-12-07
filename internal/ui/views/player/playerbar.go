@@ -370,8 +370,7 @@ func (b playerBar) compactExtras(width int) string {
 	return ""
 }
 
-// started shows that a tab started playing on device: see
-// playerContext.playDevice.
+// started shows that a tab started playing on device: see playTarget.
 func (b playerBar) started(device libspotify.ID) playerBar {
 	b.idle = false
 	if device != "" && device != b.device {
@@ -472,7 +471,7 @@ func (m Model) noticeHidden(msg noticeHidden) Model {
 // nothing is playing right after one, and a move to another device, so the
 // player keeps showing that device until Spotify reports it.
 func (m Model) followPolled(playing spotify.NowPlaying) Model {
-	if m.deviceSwitch.switching() && playing.Device != m.deviceSwitch.device.ID {
+	if m.deviceSwitch.hides(playing) {
 		return m
 	}
 	b := &m.playerBar

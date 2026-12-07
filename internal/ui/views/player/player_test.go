@@ -141,6 +141,8 @@ type (
 		transfers      []string
 		transferStatus int
 		restricted     bool
+		// gone are the devices Spotify no longer finds to play on.
+		gone map[string]bool
 	}
 
 	testDevice struct {
@@ -570,9 +572,13 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	case path == "me/player/play" && r.Method == http.MethodPut:
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		f.plays = append(f.plays, playRequest{deviceID: r.URL.Query().Get("device_id"), body: body})
+		device := r.URL.Query().Get("device_id")
+		f.plays = append(f.plays, playRequest{deviceID: device, body: body})
 		if f.playStatus != 0 {
 			return errorResponse(r, f.playStatus, "Player command failed: Premium required"), nil
+		}
+		if f.gone[device] {
+			return errorResponse(r, http.StatusNotFound, "Device not found"), nil
 		}
 		if context, _ := body["context_uri"].(string); strings.HasSuffix(context, ":collection") {
 			if f.refuseLikedSongs {

@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -54,6 +55,13 @@ type (
 		restricted bool
 	}
 
+	// playTarget is the device a play from a tab goes to, and spot-go's own
+	// device, where it goes instead when Spotify doesn't find that one: see
+	// play.
+	playTarget struct {
+		device, own libspotify.ID
+	}
+
 	devicesLoaded struct {
 		seq     int
 		devices []spotify.Device
@@ -93,6 +101,9 @@ const (
 	// minDevicesText is how wide the text under the devices wraps to, at
 	// least, when the window has room.
 	minDevicesText = 50
+	// stalePlays is what plays, in a poll the player and the tabs don't
+	// follow, never is.
+	stalePlays = -1
 )
 
 var (
@@ -121,6 +132,30 @@ func (c playerContext) playDevice() libspotify.ID {
 		return c.playerDevice.ID
 	}
 	return ""
+}
+
+// playTarget is where a play from a tab goes. A tab reads it as the play
+// starts, in Update, as the device Spotify plays on changes there.
+func (c playerContext) playTarget() playTarget {
+	t := playTarget{device: c.playDevice()}
+	if c.playerDevice != nil {
+		t.own = c.playerDevice.ID
+	}
+	return t
+}
+
+// play runs play with the device of t, and returns the device it played on.
+// When Spotify doesn't find that device, as a phone whose Spotify app closed
+// since it played, which Spotify can go on reporting as the one it plays on,
+// it plays on spot-go's own device instead, as the Spotify app plays on
+// itself then.
+func (t playTarget) play(play func(device libspotify.ID) error) (libspotify.ID, error) {
+	err := play(t.device)
+	var apiErr libspotify.Error
+	if t.own != "" && t.device != t.own && errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return t.own, play(t.own)
+	}
+	return t.device, err
 }
 
 // followActive tells the tabs the device Spotify plays on, as the player
@@ -327,10 +362,11 @@ func (m Model) deviceConfirmed(msg deviceConfirmed) Model {
 	return m.followPolled(msg.playing)
 }
 
-// switching reports whether the playback moved to another device a moment
-// ago, so Spotify may still report the device it played on before.
-func (s deviceSwitch) switching() bool {
-	return !s.busy && !s.at.IsZero() && time.Since(s.at) < followGrace
+// hides reports whether playing is from before the move of the playback to
+// another device, a moment ago: Spotify may still report the device it
+// played on before.
+func (s deviceSwitch) hides(playing spotify.NowPlaying) bool {
+	return !s.busy && !s.at.IsZero() && time.Since(s.at) < followGrace && playing.Device != s.device.ID
 }
 
 // devicesView is the list of devices in a frame at the center of an area
@@ -340,14 +376,18 @@ func (s deviceSwitch) switching() bool {
 func (m Model) devicesView(width, height int) string {
 	h := styles.Help()
 	inner := max(0, width-devicesFrame)
-	lines, selected := m.devicesLines(inner)
-	shown := max(0, min(len(lines), height-devicesBorders))
+	lines, status, selected := m.devicesLines(inner)
+	// What the list is doing, or why it failed, shows first, and the
+	// devices get the lines left.
+	status = status[:min(len(status), max(0, height-devicesBorders))]
+	shown := max(0, min(len(lines), height-devicesBorders-len(status)))
 	offset := 0
 	if selected >= shown {
 		// The selected device shows last, and the lines before it fill the
 		// rest.
 		offset = min(selected-shown+1, len(lines)-shown)
 	}
+	lines = append(lines[offset:offset+shown:offset+shown], status...)
 	title := titleStyle.Render(devicesTitle)
 	hints := fittingHints(h, devicesHints, inner-2)
 
@@ -358,7 +398,7 @@ func (m Model) devicesView(width, height int) string {
 	))
 	inner = max(0, boxWidth-devicesFrame)
 	rows := []string{frameEdge("╭", "╮", boxWidth, title, "")}
-	for _, line := range lines[offset : offset+shown] {
+	for _, line := range lines {
 		line = fit(line, inner)
 		rows = append(rows, frameStyle.Render("│")+" "+line+strings.Repeat(" ", max(0, inner-lipgloss.Width(line)))+" "+frameStyle.Render("│"))
 	}
@@ -367,11 +407,11 @@ func (m Model) devicesView(width, height int) string {
 }
 
 // devicesLines are the lines of the list of devices, in at most width
-// columns, and the line of the selected device, or -1 when none shows: the
-// device Spotify plays on under "Current device", and then the others, each
-// with its kind, such as Computer or Smartphone. Under them is what the
-// list is doing, or why it failed.
-func (m Model) devicesLines(width int) ([]string, int) {
+// columns, the lines under them, and the line of the selected device, or -1
+// when none shows: the device Spotify plays on under "Current device", and
+// then the others, each with its kind, such as Computer or Smartphone. The
+// lines under them say what the list is doing, or why it failed.
+func (m Model) devicesLines(width int) ([]string, []string, int) {
 	h := styles.Help()
 	p := m.devices
 	var lines []string
@@ -424,13 +464,14 @@ func (m Model) devicesLines(width int) ([]string, int) {
 	case p.loading:
 		status = green(lookingForDevices)
 	}
+	var under []string
 	if status != "" {
 		if len(lines) > 0 {
-			lines = append(lines, "")
+			under = append(under, "")
 		}
-		lines = append(lines, wrapped(status, text)...)
+		under = append(under, wrapped(status, text)...)
 	}
-	return lines, selected
+	return lines, under, selected
 }
 
 // deviceNote is what a device says after its kind: that the Web API can't

@@ -1180,14 +1180,14 @@ func TestArtistPlaybackResultsNameWhatPlays(t *testing.T) {
 	h.send(key("down"))
 
 	a, cmd := h.artists().play()
-	if got, want := cmd(), (artistPlaybackStarted{seq: 1, name: "Portishead", artist: "spotify:artist:ar1", uri: "spotify:artist:ar1"}); got != want {
+	if got, want := cmd(), (artistPlaybackStarted{seq: 1, name: "Portishead", artist: "spotify:artist:ar1", uri: "spotify:artist:ar1", device: testDeviceID}); got != want {
 		t.Fatalf("artist play = %#v, want %#v", got, want)
 	}
 
 	a.leftFocus = false
 	a.discographies["ar1"].list.Select(2)
 	a, cmd = a.play()
-	if got, want := cmd(), (artistPlaybackStarted{seq: 2, name: "Glory Box", artist: "spotify:artist:ar1", uri: "spotify:album:al-glory"}); got != want {
+	if got, want := cmd(), (artistPlaybackStarted{seq: 2, name: "Glory Box", artist: "spotify:artist:ar1", uri: "spotify:album:al-glory", device: testDeviceID}); got != want {
 		t.Fatalf("album play = %#v, want %#v", got, want)
 	}
 

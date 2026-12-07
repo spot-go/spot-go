@@ -362,19 +362,19 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.deviceConfirmed(msg), nil
 
 	case playbackStarted:
-		return m.playbackStarted(msg, msg.uri, msg.item, msg.info())
+		return m.playbackStarted(msg, msg.uri, msg.item, msg.info(), msg.device)
 
 	case episodePlaybackStarted:
-		return m.playbackStarted(msg, msg.show, msg.episode, msg.info())
+		return m.playbackStarted(msg, msg.show, msg.episode, msg.info(), msg.device)
 
 	case albumPlaybackStarted:
-		return m.playbackStarted(msg, msg.uri, msg.item, msg.info())
+		return m.playbackStarted(msg, msg.uri, msg.item, msg.info(), msg.device)
 
 	case artistPlaybackStarted:
-		return m.playbackStarted(msg, msg.uri, "", msg.info())
+		return m.playbackStarted(msg, msg.uri, "", msg.info(), msg.device)
 
 	case searchPlaybackStarted:
-		return m.playbackStarted(msg, msg.uri, msg.item, msg.info())
+		return m.playbackStarted(msg, msg.uri, msg.item, msg.info(), msg.device)
 
 	case queuePlaybackStarted:
 		return m.skippedTo(msg)
@@ -387,6 +387,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.broadcast(msg)
 
 	case playbackPolled:
+		if msg.err == nil && m.deviceSwitch.hides(msg.playing) {
+			// Spotify still reports the device it played on before the
+			// move: neither the player nor the tabs follow it.
+			msg.plays = stalePlays
+		}
 		if msg.err == nil && msg.plays == *m.plays {
 			m.knowsPlayback = true
 			m = m.publishPolled(msg.playing)

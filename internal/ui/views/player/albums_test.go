@@ -711,7 +711,7 @@ func TestPlayingAnAlbumSaysWhatItStarts(t *testing.T) {
 	if cmd == nil || a.playback.text != "Starting Something..." || !a.playback.starting {
 		t.Fatalf("play on the songs = %+v", a.playback)
 	}
-	if got, want := cmd(), (albumPlaybackStarted{seq: a.playback.seq, name: "Something", artist: "The Beatles", duration: 182 * time.Second, uri: "spotify:album:a0", item: libspotify.URI(albumTrackURI("Something"))}); got != want {
+	if got, want := cmd(), (albumPlaybackStarted{seq: a.playback.seq, name: "Something", artist: "The Beatles", duration: 182 * time.Second, uri: "spotify:album:a0", item: libspotify.URI(albumTrackURI("Something")), device: testDeviceID}); got != want {
 		t.Fatalf("result = %#v, want %#v", got, want)
 	}
 }

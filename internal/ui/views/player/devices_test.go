@@ -406,6 +406,42 @@ func TestTabsPlayOnTheDeviceSpotifyPlaysOn(t *testing.T) {
 	}
 }
 
+func TestTabsPlayOnSpotGoWhenTheDeviceIsGone(t *testing.T) {
+	api := soWhatOnPixel()
+	api.gone = map[string]bool{"phone": true}
+	h := newHarnessWith(t, api, 120, 40)
+	h.send(pollPlayback{})
+	h.wantPlayerRow(0, "on Pixel 7")
+
+	h.send(key("enter"))
+
+	plays := h.api.playRequests()
+	if len(plays) != 2 || plays[0].deviceID != "phone" || plays[1].deviceID != testDeviceID {
+		t.Fatalf("plays = %+v, want one on the phone, then one on spot-go", plays)
+	}
+	h.dontWantPlayerRow(0, " on ", "Fail")
+	if !h.player().ownPlaying() {
+		t.Fatal("spot-go doesn't play, want it to, so quitting asks whether to keep playing")
+	}
+}
+
+func TestPollsRightAfterASwitchDontPauseWhatPlays(t *testing.T) {
+	h := newHarnessWith(t, soWhatWithDevices(), 120, 40)
+	h.send(pollPlayback{})
+	h.send(key("d"))
+	h.send(key("enter"))
+	h.wantPlayerRow(0, "⏸ So What", "on Pixel 7")
+
+	// Spotify still reports spot-go, which the move paused.
+	h.api.set(func(f *fakeAPI) { f.device, f.deviceName, f.paused = testDeviceID, "spot-go@laptop", true })
+	h.send(pollPlayback{})
+
+	h.wantPlayerRow(0, "⏸ So What", "on Pixel 7")
+	if !h.player().nowPlaying.info.Playing {
+		t.Fatal("Now Playing shows a pause, want it to follow the move")
+	}
+}
+
 func TestDevicesFitEveryWindow(t *testing.T) {
 	api := soWhatWithDevices()
 	for i := range 12 {
@@ -443,6 +479,9 @@ func TestDevicesFitEveryWindow(t *testing.T) {
 			}
 			if width >= 60 && !strings.Contains(ansi.Strip(v), strings.Fields(last)[0]) {
 				t.Fatalf("%dx%d: the selected device doesn't show:\n%s", width, height, v)
+			}
+			if width >= 60 && !strings.Contains(v, "Fail to switch") {
+				t.Fatalf("%dx%d: the failure doesn't show:\n%s", width, height, v)
 			}
 		}
 	}

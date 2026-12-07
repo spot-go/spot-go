@@ -98,6 +98,7 @@ type (
 		showName string
 		from     time.Duration
 		duration time.Duration
+		device   libspotify.ID
 	}
 
 	episodePlaybackFailed struct {
@@ -673,7 +674,7 @@ func (p podcastModel) playEpisode(show showItem, ep spotify.Episode) (podcastMod
 }
 
 func (p podcastModel) startEpisode(seq int, show showItem, ep spotify.Episode) tea.Cmd {
-	deviceID := p.playDevice()
+	target := p.playTarget()
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(p.ctx, playbackTimeout)
@@ -692,10 +693,13 @@ func (p podcastModel) startEpisode(seq int, show showItem, ep spotify.Episode) t
 		if ep.InProgress() {
 			from = ep.Resume
 		}
-		if err := p.spotifyClient.PlayEpisode(ctx, deviceID, show.uri, ep.URI, from); err != nil {
+		device, err := target.play(func(device libspotify.ID) error {
+			return p.spotifyClient.PlayEpisode(ctx, device, show.uri, ep.URI, from)
+		})
+		if err != nil {
 			return episodePlaybackFailed{seq, err}
 		}
-		return episodePlaybackStarted{seq: seq, show: show.uri, episode: ep.URI, name: ep.Name, showName: show.title, from: from, duration: ep.Duration}
+		return episodePlaybackStarted{seq: seq, show: show.uri, episode: ep.URI, name: ep.Name, showName: show.title, from: from, duration: ep.Duration, device: device}
 	}
 }
 

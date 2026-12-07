@@ -105,6 +105,7 @@ type (
 		artist   string
 		duration time.Duration
 		from     time.Duration
+		device   libspotify.ID
 	}
 
 	searchPlaybackFailed struct {
@@ -660,30 +661,37 @@ func (s searchModel) play() (tea.Model, tea.Cmd) {
 }
 
 func (s searchModel) startPlayback(seq int, item searchItem) tea.Cmd {
-	deviceID := s.playDevice()
+	target := s.playTarget()
 	ctx, client := s.ctx, s.spotifyClient
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
 		defer cancel()
 
+		if item.kind == spotify.SearchShows {
+			return playNewestEpisode(ctx, client, target, seq, item)
+		}
 		started := searchPlaybackStarted{seq: seq, uri: item.uri, name: item.name, artist: item.artist}
-		var err error
 		switch item.kind {
 		case spotify.SearchSongs:
 			started.uri, started.item, started.duration = "", item.uri, item.duration
-			err = client.PlayItem(ctx, deviceID, item.uri, 0)
 		case spotify.SearchEpisodes:
 			started.uri, started.item, started.duration, started.from = "", item.uri, item.duration, item.resume
-			err = client.PlayItem(ctx, deviceID, item.uri, item.resume)
 		case spotify.SearchArtists:
 			started.artist = ""
-			err = client.PlayArtist(ctx, deviceID, item.uri)
-		case spotify.SearchShows:
-			return playNewestEpisode(ctx, client, deviceID, seq, item)
-		default:
-			err = client.PlayContext(ctx, deviceID, item.uri, 0)
 		}
+		var err error
+		started.device, err = target.play(func(device libspotify.ID) error {
+			switch item.kind {
+			case spotify.SearchSongs:
+				return client.PlayItem(ctx, device, item.uri, 0)
+			case spotify.SearchEpisodes:
+				return client.PlayItem(ctx, device, item.uri, item.resume)
+			case spotify.SearchArtists:
+				return client.PlayArtist(ctx, device, item.uri)
+			}
+			return client.PlayContext(ctx, device, item.uri, 0)
+		})
 		if err != nil {
 			return searchPlaybackFailed{seq, err}
 		}
@@ -693,7 +701,7 @@ func (s searchModel) startPlayback(seq int, item searchItem) tea.Cmd {
 
 // playNewestEpisode plays the newest playable episode of show, looking only
 // at its newest page of episodes, as the Podcasts tab does.
-func playNewestEpisode(ctx context.Context, client *spotify.Client, deviceID libspotify.ID, seq int, show searchItem) tea.Msg {
+func playNewestEpisode(ctx context.Context, client *spotify.Client, target playTarget, seq int, show searchItem) tea.Msg {
 	page, err := client.ShowEpisodesPage(ctx, show.id, 0)
 	if err != nil {
 		return searchPlaybackFailed{seq, err}
@@ -706,10 +714,13 @@ func playNewestEpisode(ctx context.Context, client *spotify.Client, deviceID lib
 		if ep.InProgress() {
 			from = ep.Resume
 		}
-		if err := client.PlayEpisode(ctx, deviceID, show.uri, ep.URI, from); err != nil {
+		device, err := target.play(func(device libspotify.ID) error {
+			return client.PlayEpisode(ctx, device, show.uri, ep.URI, from)
+		})
+		if err != nil {
 			return searchPlaybackFailed{seq, err}
 		}
-		return searchPlaybackStarted{seq: seq, uri: show.uri, item: ep.URI, name: ep.Name, artist: show.name, duration: ep.Duration, from: from}
+		return searchPlaybackStarted{seq: seq, uri: show.uri, item: ep.URI, name: ep.Name, artist: show.name, duration: ep.Duration, from: from, device: device}
 	}
 	return searchPlaybackFailed{seq, fmt.Errorf("%s has no episodes to play", show.name)}
 }
