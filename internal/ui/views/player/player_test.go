@@ -120,6 +120,14 @@ type (
 		// onResume is what a resume starts, as Spotify resumes what played
 		// last when nothing plays.
 		onResume func(*fakeAPI)
+		// idle makes the device Spotify plays on have nothing loaded, as
+		// Soloist right after it became that device: Spotify reports it
+		// with no item, and refuses to resume there, as "Restriction
+		// violated", until something plays.
+		idle bool
+		// lastSong is the song recently played lists first, played from
+		// the first of recent.
+		lastSong string
 		// saved are the songs and episodes in the library, in Liked Songs
 		// and Your Episodes, by URI. libraryRequests are the requests about
 		// them, as "contains <uris>", "PUT <uris>" or "DELETE <uris>".
@@ -320,16 +328,20 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response(r, http.StatusOK, fmt.Sprintf(`{"items":[%s],"total":%d,"limit":50,"offset":0}`, strings.Join(items, ","), len(items))), nil
 
 	case path == "me/player/recently-played":
-		if r.URL.Query().Get("limit") != "50" {
-			return errorResponse(r, http.StatusBadRequest, "missing limit=50"), nil
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit != 50 && limit != 1 {
+			return errorResponse(r, http.StatusBadRequest, "missing limit=50, or 1"), nil
 		}
-		items := make([]string, len(f.recent))
-		for i, play := range f.recent {
-			context := "null"
+		items := make([]string, 0, len(f.recent))
+		for i, play := range f.recent[:min(limit, len(f.recent))] {
+			context, track := "null", "null"
 			if play.uri != "" {
 				context = fmt.Sprintf(`{"type":%q,"uri":%q}`, play.contextType, play.uri)
 			}
-			items[i] = fmt.Sprintf(`{"played_at":%q,"context":%s}`, play.at.Format(time.RFC3339), context)
+			if i == 0 && f.lastSong != "" {
+				track = fmt.Sprintf(`{"uri":%q,"album":{"uri":"spotify:album:a0"}}`, f.lastSong)
+			}
+			items = append(items, fmt.Sprintf(`{"played_at":%q,"context":%s,"track":%s}`, play.at.Format(time.RFC3339), context, track))
 		}
 		return response(r, http.StatusOK, fmt.Sprintf(`{"items":[%s]}`, strings.Join(items, ","))), nil
 
@@ -345,6 +357,10 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		if f.playerStatus != 0 {
 			return errorResponse(r, f.playerStatus, http.StatusText(f.playerStatus)), nil
+		}
+		if f.idle && f.device != "" {
+			device := fmt.Sprintf(`{"id":%q,"name":%q,"volume_percent":%d,"supports_volume":true}`, f.device, f.deviceName, f.volume)
+			return response(r, http.StatusOK, `{"is_playing":false,"progress_ms":0,"context":null,"device":`+device+`,"item":null,"actions":{"disallows":{"resuming":true}}}`), nil
 		}
 		if f.playing == "" {
 			return response(r, http.StatusNoContent, ""), nil
@@ -597,9 +613,12 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 				return errorResponse(r, http.StatusBadRequest, "Can't have offset for context type: COLLECTION"), nil
 			}
 		}
-		if len(body) > 0 {
-			f.started = f.onPlay
-		} else if f.onResume != nil {
+		switch {
+		case len(body) > 0:
+			f.started, f.idle = f.onPlay, false
+		case f.idle:
+			return errorResponse(r, http.StatusForbidden, "Player command failed: Restriction violated"), nil
+		case f.onResume != nil:
 			f.started = f.onResume
 		}
 		f.paused = false

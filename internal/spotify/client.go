@@ -95,6 +95,12 @@ type (
 		Items []struct {
 			PlayedAt time.Time        `json:"played_at"`
 			Context  *playbackContext `json:"context"`
+			Track    *struct {
+				URI   spotify.URI `json:"uri"`
+				Album *struct {
+					URI spotify.URI `json:"uri"`
+				} `json:"album"`
+			} `json:"track"`
 		} `json:"items"`
 	}
 
@@ -501,14 +507,6 @@ func artwork(images []image) string {
 		}
 	}
 	return best.URL
-}
-
-func (c Client) ResumePlayback(ctx context.Context, deviceID spotify.ID) error {
-	opt := &spotify.PlayOptions{}
-	if deviceID != "" {
-		opt.DeviceID = &deviceID
-	}
-	return c.PlayOpt(ctx, opt)
 }
 
 // PauseOn pauses Spotify on deviceID, or on the device it plays on when
