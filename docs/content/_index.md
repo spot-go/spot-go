@@ -16,7 +16,7 @@ layout: hextra-home
 
 <div class="hx:mb-12">
 {{< hextra/hero-subtitle >}}
-  spot-go plays your playlists, podcasts, artists and albums with Spotify's own player,&nbsp;<br class="hx:sm:block hx:hidden" />and controls Spotify on any of your devices, from the player or from the shell.&nbsp;<br class="hx:sm:block hx:hidden" /><a class="spot-go-hero-link" href="docs/cpu-and-memory/">Up to 74% less memory</a> than the Spotify app, and 95% less once you quit it and keep the music playing in the background.
+  spot-go plays your playlists, podcasts, artists and albums with Spotify's own player,&nbsp;<br class="hx:sm:block hx:hidden" />and controls Spotify on any of your devices, from the player or from the shell.<span class="spot-go-hero-memory"><a class="spot-go-hero-link" href="docs/cpu-and-memory/">Up to 74% less memory</a> than the Spotify app, and 95% less once you quit it and keep the music playing in the background.</span>
 {{< /hextra/hero-subtitle >}}
 </div>
 
