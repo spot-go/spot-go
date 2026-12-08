@@ -18,3 +18,11 @@
 .dark a.hx\:bg-primary-600 {
   color: #000;
 }
+
+/* The link to the CPU and memory page in the home page's subtitle, which
+   Hextra leaves unstyled. */
+.spot-go-hero-link {
+  color: hsl(var(--primary-hue) var(--primary-saturation) var(--primary-lightness));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

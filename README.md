@@ -4,7 +4,7 @@
   <img src="assets/logo.png" alt="spot-go logo: a Go Gopher wearing headphones with a green treble clef" width="200">
 </p>
 
-A Spotify terminal UI.
+A Spotify terminal UI that uses up to 74% less memory than the Spotify app, and 95% less once you quit it and keep the music playing in the background. See [CPU and memory](#cpu-and-memory).
 
 The documentation is at [spot-go.github.io/spot-go](https://spot-go.github.io/spot-go/).
 
