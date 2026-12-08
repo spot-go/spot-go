@@ -5,6 +5,8 @@ weight: 3
 
 The Search tab, right of Queue, searches the Spotify catalog. Press `/`, type what you want to listen to and press `enter`.
 
+![The Search tab, with the results of a search mixed in All](/images/search.png)
+
 While you type, every key but the ones that quit goes to the search, so `space`, `k`, `n`, `p`, `<`, `>`, `+`, `-`, `←` and `→` don't control Spotify or switch tabs, and `?` doesn't list the keys. `esc` leaves the input without searching, back to the results, or to the hint before your first search, so the keys control Spotify and switch tabs again.
 
 ## Results

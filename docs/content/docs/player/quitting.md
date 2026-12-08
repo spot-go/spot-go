@@ -9,6 +9,8 @@ When you quit with `ctrl+c` while Spotify plays on spot-go's device, spot-go ask
 - **Stop** (`s`) stops Soloist and quits, as spot-go did before it asked.
 - **Cancel** (`esc`) goes back to spot-go.
 
+![The question spot-go asks when you quit while it plays](/images/quit.png)
+
 `←` and `→` choose too, and `enter` confirms. `ctrl+c` again, or `ctrl+q`, stops the music and quits, and `ctrl+k` keeps it playing. When Spotify plays nothing, is paused, or plays on another device, spot-go quits right away and stops Soloist. spot-go knows what plays from the last time it checked, every 5 seconds, and the keys you pressed since. Right after it starts, before it first checked, it asks if Spotify listed spot-go's device as the active one. Closing the terminal while the player shows also stops the music.
 
 ## Quitting without the question
