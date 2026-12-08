@@ -37,6 +37,7 @@ A Spotify terminal UI that uses up to 74% less memory than the Spotify app, and 
 - [Albums](#albums)
 - [CPU and memory](#cpu-and-memory)
   - [How it was measured](#how-it-was-measured)
+- [Limitations](#limitations)
 - [Debugging](#debugging)
 - [Spotify app settings](#spotify-app-settings)
 - [Releasing](#releasing)
@@ -308,10 +309,6 @@ On macOS, the play/pause, next and previous keys of the keyboard, and the Now Pl
 
 On Linux, spot-go shows up as an MPRIS media player on the D-Bus session bus, so the media keys of desktops such as GNOME and KDE, their media controls and `playerctl` work too. Desktops usually send the keys to the player that played last. spot-go gives them the link to the cover too (`mpris:artUrl`), for those that show it.
 
-Spotify may only list the songs of playlists you own or collaborate on, depending on the mode of the Spotify app. Other playlists still play with `enter`.
-
-Since November 2024 the Web API no longer gives apps in development mode, like spot-go, the playlists Spotify makes, such as Discover Weekly, Release Radar, the Daily Mixes and Spotify's editorial playlists, so they don't show in the Playlists tab.
-
 ## Liked Songs
 
 The Playlists tab starts with Liked Songs: the songs you liked, newest first, as in the Spotify app. It stays at the top in every order. Liked Songs is often long, so spot-go loads its songs when you open the Playlists tab, not at the start. `enter` plays Liked Songs from the start, or from the selected song, and the Spotify app shows it plays from Liked Songs.
@@ -483,6 +480,23 @@ With the window of each app maximized in front:
 ### How it was measured
 
 On a MacBook Pro with an Apple M3 Pro and 18 GB of memory, on macOS 27.0.1, with Spotify 1.3.12, Spotifast 0.17.3, and spot-go 0.7.1 with Soloist 1.4.0.3. spot-go's numbers leave out the terminal it runs in. The three apps were open at the same time, and played music from the same Spotify account one at a time. CPU and memory were sampled every 2 seconds for 3 minutes. Behind other windows, each number is the average of two runs, the second one in the opposite order; in front, each is one run. The numbers change with the computer, the screen, the music and the versions.
+
+## Limitations
+
+spot-go reads your library and controls Spotify through the Spotify Web API, and plays the music with Soloist, so it can only do what they let apps do. Next to the Spotify app:
+
+- **The playlists Spotify makes don't show.** Since November 2024 the Web API no longer gives apps in development mode, like spot-go, the playlists Spotify makes, such as Discover Weekly, Release Radar, the Daily Mixes and Spotify's editorial playlists, so they don't show in the Playlists tab.
+- **The songs of other people's playlists may not show.** Spotify may only list the songs of playlists you own or collaborate on, depending on the mode of the Spotify app spot-go logs in with. Other playlists still play with `enter`.
+- **Liked Songs may not play as Liked Songs.** The Web API doesn't document Liked Songs as something to play, and Spotify may refuse to play it, or to start it from a song. spot-go then plays up to 100 of its songs on their own (see [Liked Songs](#liked-songs)).
+- **The queue shows about 20 songs.** The Web API only returns the first part of the queue, without saying which songs you added, and can't play one of them directly, so spot-go skips to it (see [Queue](#queue)).
+- **Artists have no top songs.** The Web API no longer gives the top songs of an artist (see [Artists](#artists)).
+- **Podcasts have no publisher.** The Web API doesn't say who publishes a show, so the Podcasts tab has no Creator order (see [Podcasts](#podcasts)), and with an app created since February 2026, Search shows podcasts without their publisher (see [Spotify app settings](#spotify-app-settings)).
+- **Recents is spot-go's own.** The Web API doesn't give the Recents order of the Spotify app, so spot-go builds its own from what you play (see [Playlist order](#playlist-order)).
+- **Sleeping speakers and TVs don't show.** The Web API only lists the devices that are online with your account, so speakers and TVs of the local network that are asleep show once something wakes them. Some devices take no commands from apps, and the playback can't move to them (see [Devices](#devices)).
+- **Other accounts may need their own Spotify app.** Spotify keeps spot-go's own Spotify app in development mode, where only its owner and up to 5 other accounts can log in, so any other account logs in with its own Spotify app (see [Spotify app settings](#spotify-app-settings)).
+- **Premium only, on macOS and Linux.** spot-go needs Spotify Premium, and runs on macOS on Apple Silicon and on Linux: Soloist has no build for Intel Macs (see [Requirements](#requirements)).
+
+spot-go also doesn't show lyrics, which the Web API doesn't give, or audiobooks. It doesn't download music to play offline, create or edit playlists, or add songs to the queue.
 
 ## Debugging
 
