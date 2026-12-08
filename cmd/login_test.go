@@ -210,7 +210,7 @@ func TestInterruptedCommandsDieOfTheSignal(t *testing.T) {
 	}
 
 	skipIgnored(t, syscall.SIGINT)
-	for _, command := range []string{"status", "play", "pause", "toggle"} {
+	for _, command := range []string{"status", "statusline", "play", "pause", "toggle"} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv(commandEnv, command)
 			out, err := rerun(t, "TestInterruptedCommandsDieOfTheSignal", interruptedEnv)
@@ -275,7 +275,7 @@ func TestLoggedOutCommandsSaveNothing(t *testing.T) {
 		return
 	}
 
-	for _, command := range []string{"status", "play", "pause", "toggle"} {
+	for _, command := range []string{"status", "statusline", "play", "pause", "toggle"} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv(commandEnv, command)
 			dir := t.TempDir()

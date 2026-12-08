@@ -426,6 +426,14 @@ func by(item spotify.StatusItem) string {
 }
 
 func writeStatusJSON(w io.Writer, s spotify.Status, queue []spotify.StatusItem) error {
+	e := json.NewEncoder(w)
+	e.SetIndent("", "  ")
+	return e.Encode(statusJSONOf(s, queue))
+}
+
+// statusJSONOf is s, with queue, what plays next, as `spot-go status --json`
+// prints it.
+func statusJSONOf(s spotify.Status, queue []spotify.StatusItem) statusJSON {
 	out := statusJSON{
 		Playing:              s.Playing,
 		CurrentlyPlayingType: s.Kind,
@@ -453,9 +461,7 @@ func writeStatusJSON(w io.Writer, s spotify.Status, queue []spotify.StatusItem) 
 			out.Queue[n] = itemJSON(i)
 		}
 	}
-	e := json.NewEncoder(w)
-	e.SetIndent("", "  ")
-	return e.Encode(out)
+	return out
 }
 
 func itemJSON(i spotify.StatusItem) statusItemJSON {
@@ -484,24 +490,24 @@ func progressLine(played, duration time.Duration) string {
 		return clock(played)
 	}
 	played = min(played, duration)
-	return progressBar(played, duration) + " (" + clock(played) + " / " + clock(duration) + ")"
+	return progressBar(played, duration, progressBarWidth) + " (" + clock(played) + " / " + clock(duration) + ")"
 }
 
-// progressBar is a bar progressBarWidth columns wide, filled for played out
-// of duration in the green of the player, and the rest in the dark green of
-// the player's bar. As the player's bars, it fills a column once it played
-// all of it, so it is full only at the end. played is from 0 to duration.
-func progressBar(played, duration time.Duration) string {
+// progressBar is a bar width columns wide, filled for played out of duration
+// in the green of the player, and the rest in the dark green of the player's
+// bar. As the player's bars, it fills a column once it played all of it, so
+// it is full only at the end. played is from 0 to duration.
+func progressBar(played, duration time.Duration, width int) string {
 	bar := progress.New(
-		progress.WithWidth(progressBarWidth),
+		progress.WithWidth(width),
 		progress.WithoutPercentage(),
 		progress.WithFillCharacters(progress.DefaultFullCharFullBlock, progress.DefaultEmptyCharBlock),
 		progress.WithColors(styles.LipglossColorForegroundGreenSpotify),
 	)
 	bar.EmptyColor = styles.LipglossColorDarkGreen
 	// Whole columns, which Bubbles would round to the nearest one.
-	columns := progressBarWidth * int64(played) / int64(duration)
-	return bar.ViewAs(float64(columns) / progressBarWidth)
+	columns := int64(width) * int64(played) / int64(duration)
+	return bar.ViewAs(float64(columns) / float64(width))
 }
 
 // clock is d as minutes and seconds, such as 3:05, or with hours, such as
