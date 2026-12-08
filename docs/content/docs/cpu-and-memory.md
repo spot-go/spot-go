@@ -5,7 +5,7 @@ prev: /docs/commands/completion
 next: /docs/development
 ---
 
-How much CPU and memory spot-go uses, next to the Spotify app and [Spotifast](https://spotifast.rocks), a native Spotify client that can play through Soloist too, measured on December 8, 2026 (see [How it was measured](#how-it-was-measured)). Playing music, spot-go uses 63% less memory than the Spotify app while spot-go is open, and 95% less once you quit spot-go and the music keeps playing in the background. CPU is in percent of one core, and memory is as Activity Monitor shows it. Each line adds up the processes of the app: Spotify with its helpers, and Spotifast and spot-go with Soloist. Idle is with the app open and nothing playing.
+How much CPU and memory spot-go uses, next to the Spotify app and [Spotifast](https://spotifast.rocks), a native Spotify client that can play through Soloist too, measured on December 8, 2026 (see [How it was measured](#how-it-was-measured)). Playing music, with the windows behind other windows, spot-go uses 63% less memory than the Spotify app while spot-go is open, and 95% less once you quit spot-go and the music keeps playing in the background. With the windows maximized in front, spot-go uses 74% less memory than the Spotify app while playing, and 68% less while idle. CPU is in percent of one core, and memory is as Activity Monitor shows it. Each line adds up the processes of the app: Spotify with its helpers, and Spotifast and spot-go with Soloist. Idle is with the app open and nothing playing.
 
 With the window of each app behind other windows:
 
@@ -20,7 +20,7 @@ With the window of each app maximized in front:
 
 | | Idle CPU | Idle memory | Playing CPU | Playing memory |
 | --- | ---: | ---: | ---: | ---: |
-| Spotify | 0.8% | 940 MB | 41% | 1.1 GB |
+| Spotify | 0.8% | 940 MB | 41% | 1,103 MB |
 | Spotifast and Soloist | 2.7% | 270 MB | 9.0% | 372 MB |
 | spot-go and Soloist | 2.8% | 301 MB | 5.8% | 292 MB |
 
