@@ -6,6 +6,8 @@ weight: 4
 
 The Playlists tab lists your playlists on the left and the songs of the selected playlist on the right. `enter` plays the selected playlist from the start, or the selected song. `s` changes the order of the playlists (see [Playlist order](#playlist-order)).
 
+![The Playlists tab, with Liked Songs selected and the song playing marked as liked](/images/liked.png)
+
 Spotify may only list the songs of playlists you own or collaborate on, depending on the mode of the Spotify app. Other playlists still play with `enter`.
 
 {{< callout type="info" >}}
