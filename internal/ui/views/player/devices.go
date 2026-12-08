@@ -26,7 +26,10 @@ type (
 		open bool
 		// seq tells the loads apart, so the devices an older one found
 		// don't replace those of a newer one.
-		seq     int
+		seq int
+		// opens counts the times the list opened, so a move of the playback
+		// closes the list only when it is the one the move came from.
+		opens   int
 		loading bool
 		loaded  bool
 		devices []spotify.Device
@@ -43,6 +46,8 @@ type (
 		seq    int
 		busy   bool
 		device spotify.Device
+		// opens is the devicePicker.opens of the list the move came from.
+		opens int
 		// at is when the move ended. For followGrace after it, Spotify may
 		// still report the device it played on before.
 		at time.Time
@@ -179,8 +184,25 @@ func (m Model) followActive() {
 // openDevices shows the list of devices, and loads them again.
 func (m Model) openDevices() (Model, tea.Cmd) {
 	m.keyList = keyList{}
-	m.devices = devicePicker{open: true, seq: m.devices.seq}
+	m.devices = devicePicker{open: true, seq: m.devices.seq, opens: m.devices.opens + 1}
 	return m.loadDevices()
+}
+
+// listedName is the name of d, as the list shows it, or its ID when it has
+// none.
+func listedName(d spotify.Device) string {
+	if name := strings.TrimSpace(printable(d.Name)); name != "" {
+		return name
+	}
+	if id := strings.TrimSpace(printable(string(d.ID))); id != "" {
+		return id
+	}
+	return "Unknown"
+}
+
+// closed is p, closed.
+func (p devicePicker) closed() devicePicker {
+	return devicePicker{seq: p.seq, opens: p.opens}
 }
 
 func (m Model) loadDevices() (Model, tea.Cmd) {
@@ -254,7 +276,7 @@ func (m Model) devicesKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	p := &m.devices
 	switch msg.String() {
 	case "d", "esc":
-		m.devices = devicePicker{seq: m.devices.seq}
+		m.devices = m.devices.closed()
 	case "up":
 		p.cursor = max(0, p.cursor-1)
 	case "down":
@@ -288,15 +310,15 @@ func (m Model) switchDevice(device spotify.Device) (Model, tea.Cmd) {
 	case m.deviceSwitch.busy:
 		return m, nil
 	case device.ID == "" || device.Restricted:
-		m.devices.err = "Fail to switch to " + printable(device.Name) + ": " + errRestrictedDevice.Error()
+		m.devices.err = "Fail to switch to " + listedName(device) + ": " + errRestrictedDevice.Error()
 		return m, nil
 	case device.Active && device.ID == m.playerBar.device:
-		m.devices = devicePicker{seq: m.devices.seq}
-		return m.notify("Already on "+device.Name, false)
+		m.devices = m.devices.closed()
+		return m.notify("Already on "+listedName(device), false)
 	}
 
 	m.devices.err = ""
-	m.deviceSwitch = deviceSwitch{seq: m.deviceSwitch.seq + 1, busy: true, device: device}
+	m.deviceSwitch = deviceSwitch{seq: m.deviceSwitch.seq + 1, busy: true, device: device, opens: m.devices.opens}
 	seq, play, ctx, client := m.deviceSwitch.seq, m.nowPlaying.info.Playing, m.ctx, m.spotifyClient
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
@@ -311,10 +333,13 @@ func (m Model) deviceSwitched(msg deviceSwitched) (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.deviceSwitch.busy = false
-	name := msg.device.Name
+	name := listedName(msg.device)
+	// The list the move came from, and not one opened again since, as to
+	// look at the devices meanwhile.
+	same := m.devices.open && m.devices.opens == m.deviceSwitch.opens
 	if msg.err != nil {
-		text := "Fail to switch to " + printable(name) + ": " + errorText(msg.err)
-		if m.devices.open {
+		text := "Fail to switch to " + name + ": " + errorText(msg.err)
+		if same {
 			m.devices.err = text
 			return m, nil
 		}
@@ -322,7 +347,14 @@ func (m Model) deviceSwitched(msg deviceSwitched) (Model, tea.Cmd) {
 	}
 
 	m.deviceSwitch.at = time.Now()
-	m.devices = devicePicker{seq: m.devices.seq}
+	var reload tea.Cmd
+	switch {
+	case same:
+		m.devices = m.devices.closed()
+	case m.devices.open:
+		// It shows the device Spotify played on before.
+		m, reload = m.loadDevices()
+	}
 	b := &m.playerBar
 	b.idle = false
 	b.device, b.deviceName, b.restricted = msg.device.ID, name, false
@@ -336,7 +368,7 @@ func (m Model) deviceSwitched(msg deviceSwitched) (Model, tea.Cmd) {
 	}
 	m.toggle.settled++
 	m, notice := m.notify("Switched to "+name, false)
-	return m, tea.Batch(notice, m.confirmSwitch(msg.seq, msg.device.ID))
+	return m, tea.Batch(notice, reload, m.confirmSwitch(msg.seq, msg.device.ID))
 }
 
 // confirmSwitch reads what Spotify plays every confirmEvery, startPolls
@@ -379,7 +411,25 @@ func (m Model) deviceConfirmed(msg deviceConfirmed) (Model, tea.Cmd) {
 // another device, a moment ago: Spotify may still report the device it
 // played on before.
 func (s deviceSwitch) hides(playing spotify.NowPlaying) bool {
-	return !s.busy && !s.at.IsZero() && time.Since(s.at) < followGrace && playing.Device != s.device.ID
+	return s.movedFrom(playing.Device)
+}
+
+// movedFrom reports whether device, where Spotify reports it plays, is one
+// the playback moved from a moment ago, which Spotify may still report.
+func (s deviceSwitch) movedFrom(device libspotify.ID) bool {
+	return !s.busy && !s.at.IsZero() && time.Since(s.at) < followGrace && device != s.device.ID
+}
+
+// moved is state, where Spotify reports it plays, but on the device the
+// playback moved to a moment ago when Spotify still reports the one it
+// moved from, as a volume or mode change right after the move reads it:
+// that change goes to the device the playback moved to.
+func (s deviceSwitch) moved(state spotify.Playback) spotify.Playback {
+	if s.movedFrom(state.Device) {
+		state.Device, state.DeviceName = s.device.ID, s.device.Name
+		state.Volume, state.SupportsVolume = s.device.Volume, s.device.SupportsVolume
+	}
+	return state
 }
 
 // devicesView is the list of devices in a frame at the center of an area
@@ -448,7 +498,7 @@ func (m Model) devicesLines(width int) ([]string, []string, int) {
 		}
 		nameWidth, typeWidth, noteWidth := 0, 0, 0
 		for _, d := range p.devices {
-			nameWidth = max(nameWidth, lipgloss.Width(printable(d.Name)))
+			nameWidth = max(nameWidth, lipgloss.Width(listedName(d)))
 			typeWidth = max(typeWidth, lipgloss.Width(printable(d.Type)))
 			noteWidth = max(noteWidth, lipgloss.Width(deviceNote(d)))
 		}
@@ -483,7 +533,7 @@ func (m Model) devicesLines(width int) ([]string, []string, int) {
 	case p.err != "":
 		status = playbackErrorStyle.Render(printable(p.err))
 	case m.deviceSwitch.busy:
-		status = green("Switching to " + printable(m.deviceSwitch.device.Name) + "...")
+		status = green("Switching to " + listedName(m.deviceSwitch.device) + "...")
 	case p.loading:
 		status = green(lookingForDevices)
 	}
@@ -519,7 +569,7 @@ func (m Model) deviceLine(d spotify.Device, chosen bool, nameWidth, typeWidth, w
 			marker = equalizerFrames[0]
 		}
 	}
-	name := fit(printable(d.Name), nameWidth)
+	name := fit(listedName(d), nameWidth)
 	name += strings.Repeat(" ", max(0, nameWidth-lipgloss.Width(name)))
 	kind := printable(d.Type)
 	kind += strings.Repeat(" ", max(0, typeWidth-lipgloss.Width(kind)))

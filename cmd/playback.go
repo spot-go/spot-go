@@ -332,23 +332,38 @@ func changeSpotifyPlayback(ctx context.Context, client *spotify.Client, change p
 // another run of spot-go started Soloist meanwhile, it fails with
 // soloist.ErrRunning, and changes nothing.
 func playOnNewSoloist(ctx context.Context, client *spotify.Client) (left error, err error) {
-	var played error
+	return startOwn(ctx, func(id string) error {
+		return playOn(ctx, client, id)
+	}, errNotSetUp)
+}
+
+// startOwn starts spot-go's own Soloist, on this computer, as spot-go does
+// as it starts, and calls use with its device ID once it logged in. Once
+// use is done with it, Soloist keeps running once the command ends, with
+// spot-go in the background on it, as when the player quits and keeps the
+// music playing: left is why spot-go couldn't start in the background. When
+// use fails, or the command is interrupted before use is done, Soloist
+// stops. When spot-go never set Soloist up, it fails with notSetUp, and when
+// another run of spot-go started Soloist meanwhile, with
+// soloist.ErrRunning, and changes nothing.
+func startOwn(ctx context.Context, use func(id string) error, notSetUp error) (left error, err error) {
+	var used error
 	err = ownStart.Launch(ctx, func(id string) error {
-		played = playOn(ctx, client, id)
-		if played == nil {
+		used = use(id)
+		if used == nil {
 			left = ownStart.Leave()
 		}
-		return played
+		return used
 	})
 	switch {
 	case err == nil:
 		return left, nil
-	case err == played:
+	case err == used:
 		return nil, err
 	case errors.Is(err, soloist.ErrRunning):
 		return nil, err
 	case errors.Is(err, soloist.ErrNotSetUp):
-		return nil, errNotSetUp
+		return nil, notSetUp
 	case errors.Is(err, soloist.ErrNeedsPairing):
 		return nil, fmt.Errorf("%w: run spot-go to connect it", err)
 	case errors.Is(err, soloist.ErrExpired):
@@ -435,10 +450,16 @@ func nothingPlays(s spotify.Status) bool {
 }
 
 // settledStatus is what Spotify plays once it reports the change, which
-// left it playing or not, and true. When Spotify doesn't report it after
-// settlePolls asks, or fails to answer once it answered, it is what Spotify
-// answered last, and false.
+// left it playing or not, and true: see settledStatusWhen.
 func settledStatus(ctx context.Context, client *spotify.Client, playing bool) (spotify.Status, bool, error) {
+	return settledStatusWhen(ctx, client, func(s spotify.Status) bool { return s.Playing == playing })
+}
+
+// settledStatusWhen is what Spotify plays once it reports a change, as
+// settled tells, and true. When Spotify doesn't report it after settlePolls
+// asks, or fails to answer once it answered, it is what Spotify answered
+// last, and false.
+func settledStatusWhen(ctx context.Context, client *spotify.Client, settled func(spotify.Status) bool) (spotify.Status, bool, error) {
 	var status spotify.Status
 	for i := range settlePolls {
 		if i > 0 && wait(ctx, settleEvery) != nil {
@@ -451,7 +472,7 @@ func settledStatus(ctx context.Context, client *spotify.Client, playing bool) (s
 		if err != nil {
 			break
 		}
-		if status = s; s.Playing == playing {
+		if status = s; settled(s) {
 			return s, true, nil
 		}
 	}

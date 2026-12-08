@@ -80,13 +80,15 @@ func (m Model) changeMode(mode playerMode, presses int) (Model, tea.Cmd) {
 	m.modes[mode] = modeControl{busy: true, at: c.at, device: c.device, plays: c.plays}
 
 	changed := modeChanged{mode: mode, device: c.device, plays: *m.plays, shuffle: m.playerBar.shuffle, repeat: m.playerBar.repeat}
-	ctx, client, own, ownModes := m.ctx, m.spotifyClient, m.ownDevice(), m.ownModes
+	ctx, client, own, ownModes, switched := m.ctx, m.spotifyClient, m.ownDevice(), m.ownModes, m.deviceSwitch
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
 		defer cancel()
 
 		if !fresh {
 			state, err := client.Playback(ctx)
+			// Shuffle and repeat move with the playback.
+			state = switched.moved(state)
 			switch {
 			case err != nil:
 				changed.err = err

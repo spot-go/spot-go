@@ -143,6 +143,11 @@ type (
 		restricted     bool
 		// gone are the devices Spotify no longer finds to play on.
 		gone map[string]bool
+		// reportedDevice and reportedName, when set, are the device GET
+		// /me/player reports, in place of the one Spotify plays on, as
+		// a moment after a move of the playback.
+		reportedDevice string
+		reportedName   string
 	}
 
 	testDevice struct {
@@ -346,7 +351,11 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		item, context, device := "null", fmt.Sprintf(`{"type":"playlist","uri":%q}`, f.playing), "null"
 		if f.device != "" {
-			device = fmt.Sprintf(`{"id":%q,"name":%q,"volume_percent":%d,"supports_volume":%t,"is_restricted":%t}`, f.device, f.deviceName, f.volume, !f.noVolume, f.restricted)
+			id, name := f.device, f.deviceName
+			if f.reportedDevice != "" {
+				id, name = f.reportedDevice, f.reportedName
+			}
+			device = fmt.Sprintf(`{"id":%q,"name":%q,"volume_percent":%d,"supports_volume":%t,"is_restricted":%t}`, id, name, f.volume, !f.noVolume, f.restricted)
 		}
 		if f.playingItem != "" {
 			item = fmt.Sprintf(`{"uri":%q,"name":%q,"duration_ms":%d,"artists":[%s],"album":{"images":[%s]}}`, f.playingItem, f.playingName, f.durationMs, f.artistsJSON(), f.coverJSON())

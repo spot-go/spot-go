@@ -54,7 +54,7 @@ func (m Model) changeVolume(deltas ...int) (Model, tea.Cmd) {
 	plays, settled := *m.plays, m.toggle.settled
 	known := m.volume.known
 	fresh := !m.volume.at.IsZero() && time.Since(m.volume.at) < followGrace && known.plays == plays && known.settled == settled
-	ctx, client := m.ctx, m.spotifyClient
+	ctx, client, switched := m.ctx, m.spotifyClient, m.deviceSwitch
 
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, playbackTimeout)
@@ -63,6 +63,7 @@ func (m Model) changeVolume(deltas ...int) (Model, tea.Cmd) {
 		changed := volumeChanged{device: known.device, percent: known.percent, plays: plays, settled: settled}
 		if !fresh {
 			state, err := client.Playback(ctx)
+			state = switched.moved(state)
 			switch {
 			case err != nil:
 				changed.err = err
