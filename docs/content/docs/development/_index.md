@@ -1,6 +1,6 @@
 ---
 title: Development
-weight: 7
+weight: 8
 ---
 
 ## Running from the source
