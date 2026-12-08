@@ -23,13 +23,19 @@ type (
 	}
 
 	History struct {
-		Order     Order                 `json:"order,omitempty"`
-		Synced    bool                  `json:"synced,omitempty"`
-		Playlists map[spotify.URI]Entry `json:"playlists,omitempty"`
-		Podcasts  Saved                 `json:"podcasts,omitzero"`
-		Albums    Saved                 `json:"albums,omitzero"`
-		Artists   Artists               `json:"artists,omitzero"`
-		revision  int
+		Order  Order `json:"order,omitempty"`
+		Synced bool  `json:"synced,omitempty"`
+		// SyncedCollaborative is whether a sync had the collaborative
+		// playlists, which Spotify lists only since spot-go asks for
+		// playlist-read-collaborative. The first sync that has them
+		// doesn't count the new playlists as added, as the first sync
+		// doesn't: they were in the library before.
+		SyncedCollaborative bool                  `json:"syncedCollaborative,omitempty"`
+		Playlists           map[spotify.URI]Entry `json:"playlists,omitempty"`
+		Podcasts            Saved                 `json:"podcasts,omitzero"`
+		Albums              Saved                 `json:"albums,omitzero"`
+		Artists             Artists               `json:"artists,omitzero"`
+		revision            int
 	}
 
 	Saved struct {
@@ -65,6 +71,10 @@ func (h *History) SetOrder(o Order) {
 }
 
 func (h *History) Sync(uris []spotify.URI, now time.Time) {
+	if !h.SyncedCollaborative {
+		h.Synced = false
+		h.SyncedCollaborative = true
+	}
 	h.syncEntries(&h.Playlists, &h.Synced, uris, now)
 }
 

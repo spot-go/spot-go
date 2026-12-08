@@ -61,6 +61,28 @@ func TestLaterSyncsMarkNewPlaylistsAsAdded(t *testing.T) {
 	}
 }
 
+func TestFirstSyncWithCollaborativePlaylistsDoesNotMarkThemAsAdded(t *testing.T) {
+	// Synced by a version of spot-go that didn't list the collaborative
+	// playlists.
+	h := History{Synced: true, Playlists: map[spotify.URI]Entry{"a": {AddedAt: day1}}}
+
+	h.Sync([]spotify.URI{"a", "collaborative"}, day2)
+	if got := h.Playlists["collaborative"].AddedAt; !got.IsZero() {
+		t.Fatalf("collaborative added at %v on the first sync that lists it, want unknown", got)
+	}
+	if got := h.Playlists["a"].AddedAt; !got.Equal(day1) {
+		t.Fatalf("a added at %v, want %v as before", got, day1)
+	}
+	if !h.Synced || !h.SyncedCollaborative {
+		t.Fatalf("history synced: %v, with the collaborative playlists: %v, want both", h.Synced, h.SyncedCollaborative)
+	}
+
+	h.Sync([]spotify.URI{"a", "collaborative", "b"}, day3)
+	if got := h.Playlists["b"].AddedAt; !got.Equal(day3) {
+		t.Fatalf("b added at %v, want %v", got, day3)
+	}
+}
+
 func TestSyncForgetsRemovedPlaylists(t *testing.T) {
 	var h History
 	h.Sync([]spotify.URI{"a", "b"}, day1)
