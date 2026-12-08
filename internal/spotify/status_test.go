@@ -94,3 +94,60 @@ func TestStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusQueue(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   StatusQueue
+		err    bool
+	}{
+		{
+			"songs and an episode",
+			http.StatusOK,
+			`{"currently_playing":{"type":"track","uri":"spotify:track:t","name":"Paranoid","duration_ms":168000,"artists":[{"name":"Black Sabbath"}]},
+			"queue":[
+				{"type":"track","uri":"spotify:track:i","name":"Iron Man","duration_ms":356000,"artists":[{"name":"Black Sabbath"},{"name":"Ozzy"}],
+				"album":{"name":"Paranoid","images":[{"url":"https://i.scdn.co/image/640","width":640},{"url":"https://i.scdn.co/image/300","width":300}]}},
+				null,
+				{"type":"track","uri":"","name":"No URI"},
+				{"type":"episode","uri":"spotify:episode:e","name":"E","duration_ms":3600000,"images":[],
+				"show":{"uri":"spotify:show:s","name":"The Daily","images":[{"url":"https://i.scdn.co/image/show","width":300}]}}
+			]}`,
+			StatusQueue{
+				Playing: "spotify:track:t",
+				Items: []StatusItem{
+					{
+						Kind: KindTrack, URI: "spotify:track:i", Name: "Iron Man", Artists: []string{"Black Sabbath", "Ozzy"},
+						Album: "Paranoid", Duration: 356 * time.Second, Artwork: "https://i.scdn.co/image/300",
+					},
+					{
+						Kind: KindEpisode, URI: "spotify:episode:e", Name: "E", Artists: []string{},
+						Show: "The Daily", Duration: time.Hour, Artwork: "https://i.scdn.co/image/show",
+					},
+				},
+			},
+			false,
+		},
+		{"nothing plays", http.StatusOK, `{"currently_playing":null,"queue":[]}`, StatusQueue{}, false},
+		{"no content", http.StatusNoContent, ``, StatusQueue{}, false},
+		{"error", http.StatusUnauthorized, `{"error":{"status":401,"message":"The access token expired"}}`, StatusQueue{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := testClient(func(r *http.Request) *http.Response {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/me/player/queue" {
+					return jsonResponse(r, http.StatusNotFound, `{"error":{"status":404,"message":"not found"}}`)
+				}
+				return jsonResponse(r, tt.status, tt.body)
+			})
+
+			got, err := c.StatusQueue(context.Background())
+
+			if !reflect.DeepEqual(got, tt.want) || (err != nil) != tt.err {
+				t.Fatalf("StatusQueue = %+v, %v\nwant %+v, error %v", got, err, tt.want, tt.err)
+			}
+		})
+	}
+}

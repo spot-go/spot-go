@@ -79,6 +79,7 @@ func TestShellCompletesTheCommands(t *testing.T) {
 
 	for _, tt := range []struct{ command, flag string }{
 		{"status", "--json"},
+		{"status", "--queue"},
 		{"play", "--verbose"},
 		{"pause", "--verbose"},
 		{"toggle", "--verbose"},

@@ -2,14 +2,22 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/spot-go/spot-go/internal/soloist"
 	"github.com/spot-go/spot-go/internal/spotify"
+	libspotify "github.com/zmb3/spotify/v2"
 )
 
 func TestWriteStatus(t *testing.T) {
@@ -176,7 +184,7 @@ func TestWriteStatusJSON(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var b bytes.Buffer
-			if err := writeStatusJSON(&b, tt.status); err != nil {
+			if err := writeStatusJSON(&b, tt.status, nil); err != nil {
 				t.Fatal(err)
 			}
 			var compact bytes.Buffer
@@ -274,5 +282,386 @@ func TestWriteStatusColorsTheBarOnlyOnATerminal(t *testing.T) {
 				t.Fatalf("status = %q, want it to end with %q", ansi.Strip(got), want)
 			}
 		})
+	}
+}
+
+func TestWriteQueue(t *testing.T) {
+	song := func(name string, seconds int, artists ...string) spotify.StatusItem {
+		return spotify.StatusItem{Kind: spotify.KindTrack, URI: libspotify.URI("spotify:track:" + name), Name: name, Artists: artists, Duration: time.Duration(seconds) * time.Second}
+	}
+	sabbath := []spotify.StatusItem{
+		song("Iron Man", 356, "Black Sabbath"),
+		song("War Pigs / Luke's Wall", 477, "Black Sabbath"),
+		song("Under Pressure", 248, "Queen", "David Bowie"),
+		{Kind: spotify.KindEpisode, URI: "spotify:episode:e", Name: "The Episode", Show: "The Daily", Duration: time.Hour + 2*time.Minute + 3*time.Second},
+	}
+	var twelve []spotify.StatusItem
+	for i := range 12 {
+		twelve = append(twelve, song(fmt.Sprintf("Song %d", i+1), 60+i, "Band"))
+	}
+	tests := []struct {
+		name  string
+		queue []spotify.StatusItem
+		width int
+		want  string
+	}{
+		{"songs and an episode", sabbath, 0, `
+Queue
+1  Iron Man                Black Sabbath          5:56
+2  War Pigs / Luke's Wall  Black Sabbath          7:57
+3  Under Pressure          Queen, David Bowie     4:08
+4  The Episode             The Daily           1:02:03
+`},
+		// 1 + 2 + 22 + 2 + 18 + 2 + 7 = 54 columns.
+		{"fits the terminal", sabbath, 54, `
+Queue
+1  Iron Man                Black Sabbath          5:56
+2  War Pigs / Luke's Wall  Black Sabbath          7:57
+3  Under Pressure          Queen, David Bowie     4:08
+4  The Episode             The Daily           1:02:03
+`},
+		// 2 columns less for the artists, as the names need their 3/5 of
+		// the 38 columns left.
+		{"shortens the artists", sabbath, 52, `
+Queue
+1  Iron Man                Black Sabbath        5:56
+2  War Pigs / Luke's Wall  Black Sabbath        7:57
+3  Under Pressure          Queen, David Bo…     4:08
+4  The Episode             The Daily         1:02:03
+`},
+		// The names take 15 columns, 3/5 of the 26 left, and the artists
+		// 11.
+		{"shortens both", sabbath, 40, `
+Queue
+1  Iron Man         Black Sabb…     5:56
+2  War Pigs / Luk…  Black Sabb…     7:57
+3  Under Pressure   Queen, Dav…     4:08
+4  The Episode      The Daily    1:02:03
+`},
+		// The names and the artists take 8 columns at least.
+		{"narrow terminal", sabbath[:2], 10, `
+Queue
+1  Iron Man  Black S…  5:56
+2  War Pig…  Black S…  7:57
+`},
+		{"numbers aligned", twelve[8:], 0, `
+Queue
+1  Song 9   Band  1:08
+2  Song 10  Band  1:09
+3  Song 11  Band  1:10
+4  Song 12  Band  1:11
+`},
+		{"local files without artists nor duration", []spotify.StatusItem{{Kind: spotify.KindTrack, URI: "spotify:local:::Demo:0", Name: "Demo", Artists: []string{}}}, 0, `
+Queue
+1  Demo
+`},
+		{
+			"names with control characters",
+			[]spotify.StatusItem{
+				{Kind: spotify.KindTrack, Name: "\x1b]0;title\x07Song\n", Artists: []string{"\tArtist"}, Duration: time.Minute},
+				{Kind: spotify.KindTrack, Artists: []string{"Nobody"}},
+			},
+			0,
+			`
+Queue
+1  ]0;title Song  Artist  1:00
+2  Unknown        Nobody
+`,
+		},
+		// Each takes 2 columns: the names take 10, as 4 and … take 9.
+		{"wide characters", []spotify.StatusItem{song("東京の夜と朝と", 200, "椎名林檎")}, 29, `
+Queue
+1  東京の夜…   椎名林檎  3:20
+`},
+		{"nothing next", []spotify.StatusItem{}, 0, "\nNothing plays next\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var b bytes.Buffer
+			if err := writeQueue(&b, tt.queue, tt.width); err != nil {
+				t.Fatal(err)
+			}
+			if got := b.String(); got != tt.want {
+				t.Fatalf("queue =\n%s\nwant\n%s", got, tt.want)
+			}
+			if tt.width >= 40 {
+				for line := range strings.Lines(b.String()) {
+					if w := ansi.StringWidth(strings.TrimSuffix(line, "\n")); w > tt.width {
+						t.Errorf("%q takes %d columns, more than %d", line, w, tt.width)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestWriteStatusJSONWithQueue(t *testing.T) {
+	status := spotify.Status{Playing: true, Kind: spotify.KindTrack, Repeat: spotify.RepeatOff}
+	const statusJSON = `{"playing":true,"currently_playing_type":"track","progress_ms":0,"shuffle":false,"repeat":"off","device":null,"context":null,"item":null`
+	tests := []struct {
+		name  string
+		queue []spotify.StatusItem
+		want  string
+	}{
+		{"without --queue", nil, statusJSON + `}`},
+		{"nothing next", []spotify.StatusItem{}, statusJSON + `,"queue":[]}`},
+		{
+			"a song and an episode",
+			[]spotify.StatusItem{
+				{Kind: spotify.KindTrack, URI: "spotify:track:t", Name: "Iron Man", Artists: []string{"Black Sabbath"}, Album: "Paranoid", Duration: 356 * time.Second, Artwork: "https://i.scdn.co/image/300"},
+				{Kind: spotify.KindEpisode, URI: "spotify:episode:e", Name: "E", Show: "The Daily", Duration: time.Hour},
+			},
+			statusJSON + `,"queue":[` +
+				`{"type":"track","uri":"spotify:track:t","name":"Iron Man","artists":["Black Sabbath"],"album":"Paranoid","show":"","duration_ms":356000,"artwork_url":"https://i.scdn.co/image/300"},` +
+				`{"type":"episode","uri":"spotify:episode:e","name":"E","artists":[],"album":"","show":"The Daily","duration_ms":3600000,"artwork_url":""}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var b bytes.Buffer
+			if err := writeStatusJSON(&b, status, tt.queue); err != nil {
+				t.Fatal(err)
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, b.Bytes()); err != nil {
+				t.Fatalf("status is no JSON: %v\n%s", err, b.String())
+			}
+			if got := compact.String(); got != tt.want {
+				t.Fatalf("status =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// fakeQueueAPI is the Spotify Web API, for GET /me/player and
+// /me/player/queue. Each ask gets the next of its answers, or the last one
+// once none is left: a song, by its URI, or an HTTP status, for an error.
+type fakeQueueAPI struct {
+	mu sync.Mutex
+	// players and queues are what plays now, as GET /me/player and
+	// /me/player/queue answer, and next what plays next, as the queue
+	// answers, by its number. Either can be an HTTP status instead.
+	players, queues []string
+	next            int
+	// together makes each ask what plays wait for an ask what plays next,
+	// as the command asks both at once.
+	together chan struct{}
+	asks     []string
+}
+
+func (f *fakeQueueAPI) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	path := strings.TrimPrefix(r.URL.Path, "/v1/")
+	f.asks = append(f.asks, path)
+	answer := func(answers []string) string {
+		n := 0
+		for _, a := range f.asks {
+			if a == path {
+				n++
+			}
+		}
+		return answers[min(n, len(answers))-1]
+	}
+	var player, queue string
+	switch path {
+	case "me/player":
+		player = answer(f.players)
+	case "me/player/queue":
+		queue = answer(f.queues)
+	}
+	f.mu.Unlock()
+
+	song := func(uri string) string {
+		return fmt.Sprintf(`{"type":"track","uri":%q,"name":%q,"duration_ms":60000,"artists":[{"name":"Band"}]}`, uri, strings.TrimPrefix(uri, "spotify:track:"))
+	}
+	switch {
+	case path == "me/player" && f.together != nil:
+		select {
+		case <-f.together:
+		case <-time.After(5 * time.Second):
+			return playbackError(r, http.StatusGatewayTimeout, "asked what plays next only once Spotify answered what plays"), nil
+		}
+		fallthrough
+	case path == "me/player":
+		if status, err := strconv.Atoi(player); err == nil {
+			return playbackError(r, status, http.StatusText(status)), nil
+		}
+		return playbackResponse(r, http.StatusOK, `{"is_playing":true,"currently_playing_type":"track","item":`+song(player)+`}`), nil
+	case path == "me/player/queue":
+		if f.together != nil {
+			f.together <- struct{}{}
+		}
+		if status, err := strconv.Atoi(queue); err == nil {
+			return playbackError(r, status, http.StatusText(status)), nil
+		}
+		next := make([]string, f.next)
+		for i := range next {
+			next[i] = song(fmt.Sprintf("spotify:track:n%d", i+1))
+		}
+		return playbackResponse(r, http.StatusOK, `{"currently_playing":`+song(queue)+`,"queue":[`+strings.Join(next, ",")+`]}`), nil
+	}
+	return playbackError(r, http.StatusNotFound, "unexpected "+path), nil
+}
+
+func TestReadStatus(t *testing.T) {
+	old := queueAgainAfter
+	queueAgainAfter = time.Millisecond
+	t.Cleanup(func() { queueAgainAfter = old })
+
+	tests := []struct {
+		name            string
+		players, queues []string
+		next            int
+		queue           bool
+		// want is the song status shows, wantNext how many play next, and
+		// wantAsks how many times it asks what plays.
+		want      string
+		wantNext  int
+		wantAsks  int
+		wantErr   string
+		wantQueue bool
+	}{
+		{"without --queue", []string{"spotify:track:a"}, nil, 3, false, "spotify:track:a", 0, 1, "", false},
+		{"queue", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 3, true, "spotify:track:a", 3, 1, "", true},
+		{"nothing next", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 0, true, "spotify:track:a", 0, 1, "", true},
+		{"20 at most", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 25, true, "spotify:track:a", 20, 1, "", true},
+		// As when the song changed between the answers.
+		{"asks again", []string{"spotify:track:b"}, []string{"spotify:track:a", "spotify:track:b"}, 3, true, "spotify:track:b", 3, 2, "", true},
+		{"asks again once", []string{"spotify:track:b", "spotify:track:c"}, []string{"spotify:track:a", "spotify:track:b"}, 3, true, "spotify:track:c", 3, 2, "", true},
+		{"keeps the first answers", []string{"spotify:track:b", "500"}, []string{"spotify:track:a"}, 3, true, "spotify:track:b", 3, 2, "", true},
+		{"fails to ask what plays", []string{"404"}, []string{"spotify:track:a"}, 3, true, "", 0, 1, "fail to ask Spotify what plays: Not Found", false},
+		{"fails to ask what plays next", []string{"spotify:track:a"}, []string{"403"}, 3, true, "", 0, 1, "fail to ask Spotify what plays next: Forbidden", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeQueueAPI{players: tt.players, queues: tt.queues, next: tt.next}
+			if tt.queue {
+				api.together = make(chan struct{}, 1)
+			}
+			client := spotify.NewClient(&http.Client{Transport: api})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			status, next, err := readStatus(ctx, client, tt.queue)
+			switch {
+			case tt.wantErr != "":
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("readStatus() = %v, want %s", err, tt.wantErr)
+				}
+				return
+			case err != nil:
+				t.Fatal(err)
+			}
+			if status.Item == nil || string(status.Item.URI) != tt.want {
+				t.Errorf("readStatus() shows %+v, want %s", status.Item, tt.want)
+			}
+			if (next != nil) != tt.wantQueue || len(next) != tt.wantNext {
+				t.Errorf("readStatus() shows %d next (nil: %t), want %d (nil: %t)", len(next), next == nil, tt.wantNext, !tt.wantQueue)
+			}
+			for i, item := range next {
+				if want := fmt.Sprintf("spotify:track:n%d", i+1); string(item.URI) != want {
+					t.Errorf("next %d is %s, want %s", i+1, item.URI, want)
+				}
+			}
+			asks := 0
+			for _, a := range api.asks {
+				if a == "me/player" {
+					asks++
+				}
+			}
+			if asks != tt.wantAsks || (tt.queue && len(api.asks) != 2*asks) || (!tt.queue && len(api.asks) != asks) {
+				t.Errorf("readStatus() asked %v, want what plays %d times, and what plays next as many with --queue", api.asks, tt.wantAsks)
+			}
+		})
+	}
+}
+
+func TestStatusShowsTheQueue(t *testing.T) {
+	iron := `{"type":"track","uri":"spotify:track:i","name":"Iron Man","duration_ms":356000,"artists":[{"name":"Black Sabbath"}],"album":{"name":"Paranoid","images":[]}}`
+	episode := `{"type":"episode","uri":"spotify:episode:e","name":"The Episode","duration_ms":3600000,"images":[],"show":{"name":"The Daily","images":[]}}`
+	tests := []struct {
+		name string
+		args []string
+		api  *fakeWebAPI
+		want string
+	}{
+		{"text", []string{"status", "--queue"}, &fakeWebAPI{device: "phone", playing: true, loaded: true, next: []string{iron, "null", episode}}, `Playing   Paranoid
+Artist    Black Sabbath
+Album     Paranoid
+Progress  ███████░░░░░░░░░░░░░ (1:00 / 2:48)
+Device    Pixel 7 (Smartphone, volume 55%)
+Shuffle   off
+Repeat    off
+
+Queue
+1  Iron Man     Black Sabbath     5:56
+2  The Episode  The Daily      1:00:00
+`},
+		{"nothing plays", []string{"status", "--queue"}, &fakeWebAPI{}, "Nothing is playing\n\nNothing plays next\n"},
+		{"JSON", []string{"status", "--queue", "--json"}, &fakeWebAPI{device: "phone", playing: true, loaded: true, next: []string{iron}}, `{
+  "playing": true,
+  "currently_playing_type": "track",
+  "progress_ms": 60000,
+  "shuffle": false,
+  "repeat": "off",
+  "device": {
+    "id": "phone",
+    "name": "Pixel 7",
+    "type": "Smartphone",
+    "volume_percent": 55
+  },
+  "context": null,
+  "item": {
+    "type": "track",
+    "uri": "spotify:track:t",
+    "name": "Paranoid",
+    "artists": [
+      "Black Sabbath"
+    ],
+    "album": "Paranoid",
+    "show": "",
+    "duration_ms": 168000,
+    "artwork_url": ""
+  },
+  "queue": [
+    {
+      "type": "track",
+      "uri": "spotify:track:i",
+      "name": "Iron Man",
+      "artists": [
+        "Black Sabbath"
+      ],
+      "album": "Paranoid",
+      "show": "",
+      "duration_ms": 356000,
+      "artwork_url": ""
+    }
+  ]
+}
+`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := fakePlayback(t, ownState(true, soloist.Playing), tt.api)
+
+			out, errOut, err := executeSplit(t, tt.args...)
+			if err != nil || errOut != "" {
+				t.Fatalf("spot-go %s = %v, wrote %q to standard error", strings.Join(tt.args, " "), err, errOut)
+			}
+			if out != tt.want {
+				t.Errorf("spot-go %s wrote\n%s\nwant\n%s", strings.Join(tt.args, " "), out, tt.want)
+			}
+			if h.logins != 1 || len(h.own.calls) != 0 || len(tt.api.sent()) != 0 {
+				t.Errorf("spot-go %s logged in %d times, did %v to Soloist and sent %v, want only a login", strings.Join(tt.args, " "), h.logins, h.own.calls, tt.api.sent())
+			}
+		})
+	}
+
+	// Without --queue, it doesn't ask what plays next.
+	api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
+	fakePlayback(t, ownState(true, soloist.Playing), api)
+	out, _, err := executeSplit(t, "status", "--json")
+	if err != nil || strings.Contains(out, "queue") || slices.Contains(api.requests, "GET me/player/queue") {
+		t.Fatalf("spot-go status --json = %v, asked %v and wrote\n%s\nwant no queue", err, api.requests, out)
 	}
 }
