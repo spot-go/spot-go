@@ -163,6 +163,23 @@ An episode shows its podcast in place of the artist and album, and an ad shows `
 
 `volume_percent` is `null` for a device that doesn't let Spotify change its volume. For example, `spot-go status --json | jq -r '.item.name // empty'` prints the name of what plays.
 
+`spot-go status --queue` also shows what plays next, the next 20 songs and episodes in the queue, numbered, with their artists, or their podcast, and how long they last:
+
+```
+$ spot-go status --queue
+Playing   Paranoid
+...
+Repeat    on
+
+Queue
+1  Iron Man            Black Sabbath  5:56
+2  War Pigs            Black Sabbath  7:57
+3  Fairies Wear Boots  Black Sabbath  6:15
+...
+```
+
+On a terminal, it shortens the names and the artists that don't fit its width, with `…`. When nothing plays next, it shows `Nothing plays next`. Spotify only tells what plays next: it doesn't tell which songs you added to the queue and which come from the playlist, album or podcast, and it may list the songs of a short one again to fill the 20. With `--json`, the queue is in `queue`, a list of items as `item` is, and empty when nothing plays next; without `--queue`, `queue` is left out. When Spotify doesn't say what plays next, `--queue` still shows what plays, but with `--json`, and then fails.
+
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
 
 ### play, pause and toggle

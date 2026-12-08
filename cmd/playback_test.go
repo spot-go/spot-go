@@ -80,6 +80,11 @@ type (
 		ownListed      bool
 		others         []string
 		transferStatus int
+		// next is what plays next, as GET /me/player/queue answers: songs
+		// as JSON, after what plays now. queueStatus is the HTTP status of
+		// the error Spotify answers it, when not 0.
+		next        []string
+		queueStatus int
 
 		// unbounded has the requests whose context had no deadline: the
 		// commands give each step a timeout, as nothing else ends a request
@@ -217,6 +222,16 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return playbackResponse(r, http.StatusOK, body), nil
 
+	case r.Method == http.MethodGet && path == "me/player/queue":
+		if f.queueStatus != 0 {
+			return playbackError(r, f.queueStatus, http.StatusText(f.queueStatus)), nil
+		}
+		playing := "null"
+		if f.device != "" && f.loaded {
+			playing = playingSong
+		}
+		return playbackResponse(r, http.StatusOK, `{"currently_playing":`+playing+`,"queue":[`+strings.Join(f.next, ",")+`]}`), nil
+
 	case r.Method == http.MethodGet && path == "me/player/devices":
 		lists := f.lists()
 		if f.listStatus != 0 && (f.listFails == 0 || lists <= f.listFails) {
@@ -266,6 +281,9 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	return playbackError(r, http.StatusNotFound, "unexpected "+request), nil
 }
 
+// playingSong is the song Spotify plays, once loaded, as JSON.
+const playingSong = `{"type":"track","uri":"spotify:track:t","name":"Paranoid","duration_ms":168000,"artists":[{"name":"Black Sabbath"}],"album":{"name":"Paranoid","images":[]}}`
+
 // body is what GET /me/player answers, or empty for no content: when
 // Spotify plays on no device.
 func (f *fakeWebAPI) body() string {
@@ -277,8 +295,7 @@ func (f *fakeWebAPI) body() string {
 		device = fmt.Sprintf(`{"id":%q,"name":"Pixel 7","type":"Smartphone","volume_percent":55,"supports_volume":true}`, f.device)
 	}
 	if f.loaded {
-		item = `{"type":"track","uri":"spotify:track:t","name":"Paranoid","duration_ms":168000,"artists":[{"name":"Black Sabbath"}],"album":{"name":"Paranoid","images":[]}}`
-		kind = "track"
+		item, kind = playingSong, "track"
 	}
 	return fmt.Sprintf(`{"is_playing":%t,"progress_ms":60000,"shuffle_state":false,"repeat_state":"off","device":%s,"currently_playing_type":%q,"item":%s}`,
 		f.playing, device, kind, item)

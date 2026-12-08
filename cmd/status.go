@@ -1,17 +1,22 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"charm.land/bubbles/v2/progress"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 	"github.com/spot-go/spot-go/internal/spotify"
 	"github.com/spot-go/spot-go/internal/ui/styles"
@@ -32,6 +37,8 @@ type (
 		Device               *statusDeviceJSON  `json:"device"`
 		Context              *statusContextJSON `json:"context"`
 		Item                 *statusItemJSON    `json:"item"`
+		// Queue is what plays next, with --queue, and left out without it.
+		Queue []statusItemJSON `json:"queue,omitzero"`
 	}
 
 	statusDeviceJSON struct {
@@ -62,6 +69,18 @@ type (
 
 const (
 	nothingPlaying = "Nothing is playing"
+	// queueHeading heads what plays next, with --queue, and nothingNext
+	// takes its place when nothing does.
+	queueHeading = "Queue"
+	nothingNext  = "Nothing plays next"
+
+	// queueMinColumns is how many columns the names and the artists of the
+	// queue take at least, however narrow the terminal is.
+	queueMinColumns = 8
+
+	// queueLength is how many of the songs and episodes that play next
+	// --queue shows at most. The Web API usually returns that many.
+	queueLength = 20
 
 	// progressBarWidth is how many columns the bar of the Progress line
 	// takes.
@@ -70,6 +89,14 @@ const (
 
 var (
 	statusAsJSON bool
+	statusQueue  bool
+
+	errAskNext = errors.New("fail to ask Spotify what plays next")
+
+	// queueAgainAfter is how long status waits to ask Spotify again what
+	// plays, and what plays next, when its answers don't agree on what
+	// plays now.
+	queueAgainAfter = 500 * time.Millisecond
 
 	statusCmd = &cobra.Command{
 		Use:   "status",
@@ -78,23 +105,39 @@ var (
 album, or the episode and its podcast, how far it played, the device, its
 volume, and shuffle and repeat.
 
+With --queue, it also shows the next 20 songs and episodes in the queue,
+numbered, with their artists, or their podcast, and how long they last. On a
+terminal, it shortens the names and the artists that don't fit its width.
+Spotify doesn't tell which ones were added to the queue, and which come from
+the playlist, album or podcast.
+
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,
 		Example: `  spot-go status
-  spot-go status --json | jq -r '.item.name // empty'`,
+  spot-go status --queue
+  spot-go status --json | jq -r '.item.name // empty'
+  spot-go status --queue --json | jq -r '.queue[].name'`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		SilenceUsage:      true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return withSpotify(cmd, func(ctx context.Context, client *spotify.Client) error {
-				status, err := client.Status(ctx)
-				if err != nil {
-					return fmt.Errorf("fail to ask Spotify what plays: %w", err)
+			return spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
+				ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+				defer cancel()
+				status, queue, err := readStatus(ctx, client, statusQueue)
+				// Without what plays next, it still shows what plays, but
+				// as JSON, which has all or nothing.
+				if err != nil && (statusAsJSON || !errors.Is(err, errAskNext)) {
+					return err
 				}
 				if statusAsJSON {
-					return writeStatusJSON(cmd.OutOrStdout(), status)
+					return writeStatusJSON(cmd.OutOrStdout(), status, queue)
 				}
-				return writeStatus(colorWriter(cmd.OutOrStdout(), os.Environ()), status)
+				w := colorWriter(cmd.OutOrStdout(), os.Environ())
+				if werr := writeStatus(w, status); werr != nil || err != nil || !statusQueue {
+					return cmp.Or(werr, err)
+				}
+				return writeQueue(w, queue, terminalWidth(cmd.OutOrStdout()))
 			})
 		},
 	}
@@ -116,7 +159,95 @@ func colorWriter(w io.Writer, env []string) *colorprofile.Writer {
 
 func init() {
 	statusCmd.Flags().BoolVar(&statusAsJSON, "json", false, "print the status as JSON")
+	statusCmd.Flags().BoolVar(&statusQueue, "queue", false, "also show the next 20 songs and episodes in the queue")
 	rootCmd.AddCommand(statusCmd)
+}
+
+// readStatus asks Spotify what plays, and, with queue, what plays next: at
+// most queueLength items, and none, but not nil, when nothing does. Without
+// queue, the queue is nil. When only the ask what plays next fails, it
+// returns what plays, and an error that is errAskNext.
+//
+// It asks for both at once. Spotify may still answer one from before a song
+// changed and the other from after, and the queue would then start with what
+// plays now, or miss what plays next: when the queue doesn't play what the
+// status does, it asks for both again, once, a moment later, and keeps the
+// first answers when it can't. When they still don't agree, and the queue
+// starts with what plays now, it leaves that out of the queue.
+func readStatus(ctx context.Context, client *spotify.Client, queue bool) (spotify.Status, []spotify.StatusItem, error) {
+	if !queue {
+		status, err := client.Status(ctx)
+		if err != nil {
+			return status, nil, fmt.Errorf("fail to ask Spotify what plays: %w", err)
+		}
+		return status, nil, nil
+	}
+
+	status, next, err := readStatusAndQueue(ctx, client)
+	if err != nil {
+		return status, nil, err
+	}
+	if !agree(status, next) && wait(ctx, queueAgainAfter) == nil {
+		if againStatus, againNext, err := readStatusAndQueue(ctx, client); err == nil {
+			status, next = againStatus, againNext
+		}
+	}
+	if !agree(status, next) && len(next.Items) > 0 && next.Items[0].URI == status.Item.URI {
+		next.Items = next.Items[1:]
+	}
+	items := next.Items[:min(len(next.Items), queueLength)]
+	if items == nil {
+		items = []spotify.StatusItem{}
+	}
+	return status, items, nil
+}
+
+// readStatusAndQueue asks Spotify what plays, and what plays next, at once.
+func readStatusAndQueue(ctx context.Context, client *spotify.Client) (spotify.Status, spotify.StatusQueue, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type answer struct {
+		queue spotify.StatusQueue
+		err   error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		queue, err := client.StatusQueue(ctx)
+		answered <- answer{queue, err}
+	}()
+
+	status, err := client.Status(ctx)
+	if err != nil {
+		cancel()
+		<-answered
+		return status, spotify.StatusQueue{}, fmt.Errorf("fail to ask Spotify what plays: %w", err)
+	}
+	a := <-answered
+	if a.err != nil {
+		return status, a.queue, fmt.Errorf("%w: %w", errAskNext, a.err)
+	}
+	return status, a.queue, nil
+}
+
+// agree reports whether status and queue agree on what plays now, or don't
+// both say.
+func agree(status spotify.Status, queue spotify.StatusQueue) bool {
+	return status.Item == nil || status.Item.URI == "" || queue.Playing == "" || status.Item.URI == queue.Playing
+}
+
+// terminalWidth is how many columns wide the terminal w writes to is, or 0
+// when w doesn't write to a terminal.
+func terminalWidth(w io.Writer) int {
+	f, ok := w.(*os.File)
+	if !ok || !term.IsTerminal(f.Fd()) {
+		return 0
+	}
+	width, _, err := term.GetSize(f.Fd())
+	if err != nil {
+		return 0
+	}
+	return width
 }
 
 // writeStatus writes s for people to read, one line for each thing it
@@ -187,7 +318,114 @@ func writeStatus(w io.Writer, s spotify.Status) error {
 	return err
 }
 
-func writeStatusJSON(w io.Writer, s spotify.Status) error {
+// writeQueue writes queue, what plays next, for people to read, after the
+// status: under a heading, one line for each item, in columns: its number,
+// from 1, its name, its artists, or its podcast, and how long it lasts. On a
+// terminal width columns wide, it shortens the names and the artists that
+// don't fit, with …; with width 0, it writes them whole.
+func writeQueue(w io.Writer, queue []spotify.StatusItem, width int) error {
+	if len(queue) == 0 {
+		_, err := io.WriteString(w, "\n"+nothingNext+"\n")
+		return err
+	}
+
+	rows := make([]queueRow, len(queue))
+	var columns queueColumns
+	for i, item := range queue {
+		r := queueRow{number: strconv.Itoa(i + 1), name: printable(item.Name), by: printable(by(item))}
+		if r.name == "" {
+			r.name = "Unknown"
+		}
+		if item.Duration > 0 {
+			r.duration = clock(item.Duration)
+		}
+		rows[i] = r
+		columns = columns.widen(r)
+	}
+	columns = columns.fit(width)
+
+	var b strings.Builder
+	b.WriteString("\n" + queueHeading + "\n")
+	for _, r := range rows {
+		line := strings.Repeat(" ", columns.number-ansi.StringWidth(r.number)) + r.number +
+			"  " + padded(ansi.Truncate(r.name, columns.name, "…"), columns.name)
+		if columns.by > 0 {
+			line += "  " + padded(ansi.Truncate(r.by, columns.by, "…"), columns.by)
+		}
+		if columns.duration > 0 {
+			line += "  " + strings.Repeat(" ", columns.duration-ansi.StringWidth(r.duration)) + r.duration
+		}
+		b.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+type (
+	// queueRow is an item of the queue as writeQueue writes it.
+	queueRow struct {
+		number, name, by, duration string
+	}
+
+	// queueColumns is how many columns each column of the queue takes.
+	queueColumns struct {
+		number, name, by, duration int
+	}
+)
+
+// widen is c, with each column as wide as that of r when r is wider.
+func (c queueColumns) widen(r queueRow) queueColumns {
+	return queueColumns{
+		number:   max(c.number, ansi.StringWidth(r.number)),
+		name:     max(c.name, ansi.StringWidth(r.name)),
+		by:       max(c.by, ansi.StringWidth(r.by)),
+		duration: max(c.duration, ansi.StringWidth(r.duration)),
+	}
+}
+
+// fit is c, the columns as wide as what they show, on a terminal width
+// columns wide, or 0 for no terminal. Without room for all, the names take
+// 3/5 of what the number and the duration leave, and the artists the rest,
+// but for what one of them doesn't need, which the other takes. Each takes
+// queueMinColumns at least, however narrow the terminal is.
+func (c queueColumns) fit(width int) queueColumns {
+	// The number, and the spaces between the columns.
+	used := c.number + 2
+	if c.by > 0 {
+		used += 2
+	}
+	if c.duration > 0 {
+		used += c.duration + 2
+	}
+	room := width - used
+	if width <= 0 || c.name+c.by <= room {
+		return c
+	}
+
+	fits := c
+	nameShare := room * 3 / 5
+	switch {
+	case c.by <= room-nameShare:
+		fits.name = room - c.by
+	case c.name <= nameShare:
+		fits.by = room - c.name
+	default:
+		fits.name, fits.by = nameShare, room-nameShare
+	}
+	fits.name = max(fits.name, min(c.name, queueMinColumns))
+	fits.by = max(fits.by, min(c.by, queueMinColumns))
+	return fits
+}
+
+// by is who item is by: the artists of a song, or the podcast of an episode.
+func by(item spotify.StatusItem) string {
+	if item.Kind == spotify.KindEpisode || len(item.Artists) == 0 {
+		return item.Show
+	}
+	return strings.Join(item.Artists, ", ")
+}
+
+func writeStatusJSON(w io.Writer, s spotify.Status, queue []spotify.StatusItem) error {
 	out := statusJSON{
 		Playing:              s.Playing,
 		CurrentlyPlayingType: s.Kind,
@@ -206,23 +444,35 @@ func writeStatusJSON(w io.Writer, s spotify.Status) error {
 		out.Context = &statusContextJSON{Type: c.Type, URI: string(c.URI)}
 	}
 	if i := s.Item; i != nil {
-		out.Item = &statusItemJSON{
-			Type:       i.Kind,
-			URI:        string(i.URI),
-			Name:       i.Name,
-			Artists:    i.Artists,
-			Album:      i.Album,
-			Show:       i.Show,
-			DurationMs: i.Duration.Milliseconds(),
-			ArtworkURL: i.Artwork,
-		}
-		if out.Item.Artists == nil {
-			out.Item.Artists = []string{}
+		item := itemJSON(*i)
+		out.Item = &item
+	}
+	if queue != nil {
+		out.Queue = make([]statusItemJSON, len(queue))
+		for n, i := range queue {
+			out.Queue[n] = itemJSON(i)
 		}
 	}
 	e := json.NewEncoder(w)
 	e.SetIndent("", "  ")
 	return e.Encode(out)
+}
+
+func itemJSON(i spotify.StatusItem) statusItemJSON {
+	item := statusItemJSON{
+		Type:       i.Kind,
+		URI:        string(i.URI),
+		Name:       i.Name,
+		Artists:    i.Artists,
+		Album:      i.Album,
+		Show:       i.Show,
+		DurationMs: i.Duration.Milliseconds(),
+		ArtworkURL: i.Artwork,
+	}
+	if item.Artists == nil {
+		item.Artists = []string{}
+	}
+	return item
 }
 
 // progressLine is how far something that lasts duration played, as a bar
