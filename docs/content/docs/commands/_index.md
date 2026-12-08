@@ -7,9 +7,9 @@ With no command, `spot-go` opens the player. Its commands work from the shell, w
 
 {{< cards >}}
   {{< card link="status" title="status" icon="information-circle" subtitle="What Spotify is playing, on any device, and what plays next." >}}
+  {{< card link="status-line" title="Status line" icon="chat-alt" subtitle="What Spotify is playing, on one line, for the Claude Code status line." >}}
   {{< card link="play-pause-toggle" title="play, pause and toggle" icon="play" subtitle="Resume or pause Spotify, for a keyboard shortcut." >}}
   {{< card link="devices" title="devices" icon="device-mobile" subtitle="List the devices and move the playback to one." >}}
-  {{< card link="statusline" title="statusline" icon="chat-alt" subtitle="What Spotify is playing, on one line, for the Claude Code status line." >}}
   {{< card link="completion" title="Shell completion" icon="terminal" subtitle="Complete the commands, their flags and your devices." >}}
 {{< /cards >}}
 
@@ -18,12 +18,11 @@ With no command, `spot-go` opens the player. Its commands work from the shell, w
 | Command | What it does |
 | --- | --- |
 | `spot-go` | Open the player. |
-| [`spot-go status`](/docs/commands/status) | Show what Spotify is playing. `--json` prints it as JSON, and `--queue` also shows the next 20 songs and episodes in the queue. |
+| [`spot-go status`](/docs/commands/status) | Show what Spotify is playing. `--json` prints it as JSON, `--queue` also shows the next 20 songs and episodes in the queue, and [`--line`](/docs/commands/status-line) shows it on one line, for the Claude Code status line. |
 | [`spot-go play`](/docs/commands/play-pause-toggle) | Resume what Spotify plays. |
 | [`spot-go pause`](/docs/commands/play-pause-toggle) | Pause what Spotify plays. |
 | [`spot-go toggle`](/docs/commands/play-pause-toggle) | Pause what Spotify plays, or resume it. |
 | [`spot-go devices [device]`](/docs/commands/devices) | List the devices Spotify can play on, or move the playback to one. `--json` prints them as JSON. |
-| [`spot-go statusline`](/docs/commands/statusline) | Show what Spotify is playing on one line, for the Claude Code status line. |
 | [`spot-go completion <shell>`](/docs/commands/completion) | Write the completion script of bash, zsh, fish or powershell. |
 | `spot-go --version` | Print the version of spot-go. |
 

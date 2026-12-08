@@ -51,7 +51,7 @@ func TestHelpListsTheCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"status", "statusline", "play", "pause", "toggle", "devices", "completion", "help"} {
+	for _, c := range []string{"status", "play", "pause", "toggle", "devices", "completion", "help"} {
 		if !strings.Contains(out, "\n  "+c+" ") {
 			t.Errorf("help doesn't list %s:\n%s", c, out)
 		}
@@ -72,7 +72,7 @@ func TestShellCompletesTheCommands(t *testing.T) {
 			names = append(names, name)
 		}
 	}
-	want := "completion devices help pause play status statusline toggle"
+	want := "completion devices help pause play status toggle"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("completes %q, want %s:\n%s", got, want, out)
 	}
@@ -80,6 +80,7 @@ func TestShellCompletesTheCommands(t *testing.T) {
 	for _, tt := range []struct{ command, flag string }{
 		{"status", "--json"},
 		{"status", "--queue"},
+		{"status", "--line"},
 		{"play", "--verbose"},
 		{"pause", "--verbose"},
 		{"toggle", "--verbose"},

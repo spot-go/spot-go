@@ -48,7 +48,7 @@ func fakeStatusline(t *testing.T) *statuslineHarness {
 		if h.startErr != nil || h.idle {
 			return h.startErr
 		}
-		_ = refreshStatusline(statuslineCmd)
+		_ = refreshStatusline(statusCmd)
 		return nil
 	}
 	// The width of the terminal that runs the tests.
@@ -268,24 +268,24 @@ func TestStatusline(t *testing.T) {
 				}
 			}
 
-			out, errOut, err := executeSplit(t, "statusline")
+			out, errOut, err := executeSplit(t, "status", "--line")
 			wantErrOut := ""
 			if tt.wantErr != "" {
 				wantErrOut = "Error: " + tt.wantErr + "\n"
 			}
 			if err != nil || errOut != wantErrOut {
-				t.Fatalf("spot-go statusline = %v, wrote %q to standard error, want %q", err, errOut, wantErrOut)
+				t.Fatalf("spot-go status --line = %v, wrote %q to standard error, want %q", err, errOut, wantErrOut)
 			}
 			if out != tt.want {
-				t.Errorf("spot-go statusline wrote %q, want %q", out, tt.want)
+				t.Errorf("spot-go status --line wrote %q, want %q", out, tt.want)
 			}
 			if api.asks() != tt.wantAsks || h.refreshes != tt.wantRefreshes {
-				t.Errorf("spot-go statusline asked Spotify %d times and started %d refreshes, want %d and %d", api.asks(), h.refreshes, tt.wantAsks, tt.wantRefreshes)
+				t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want %d and %d", api.asks(), h.refreshes, tt.wantAsks, tt.wantRefreshes)
 			}
 			if tt.wantAsks > 0 {
 				answer, ok := readStatuslineAnswer()
 				if !ok || !answer.At.Equal(h.now) || answer.Status == nil || answer.Status.Item == nil || answer.Status.Item.Name != "Paranoid" {
-					t.Errorf("spot-go statusline kept %+v (%t), want what Spotify answered now", answer, ok)
+					t.Errorf("spot-go status --line kept %+v (%t), want what Spotify answered now", answer, ok)
 				}
 			}
 		})
@@ -297,9 +297,9 @@ func TestStatuslineFitsColumns(t *testing.T) {
 	fakePlayback(t, ownState(true, soloist.Playing), &fakeWebAPI{device: "phone", playing: true, loaded: true})
 	t.Setenv("COLUMNS", "44")
 
-	out, _, err := executeSplit(t, "statusline")
+	out, _, err := executeSplit(t, "status", "--line")
 	if want := "🎧 ▶ Paranoid… ███░░░░░░░ 1:00 / 2:48 🎧\n"; err != nil || out != want {
-		t.Fatalf("spot-go statusline = %v, wrote %q, want %q", err, out, want)
+		t.Fatalf("spot-go status --line = %v, wrote %q, want %q", err, out, want)
 	}
 }
 
@@ -310,14 +310,14 @@ func TestStatuslineKeepsWhyItFailed(t *testing.T) {
 
 	const want = "Error: fail to ask Spotify what plays: Internal Server Error\n"
 	for range 2 {
-		out, errOut, err := executeSplit(t, "statusline")
+		out, errOut, err := executeSplit(t, "status", "--line")
 		if err != nil || errOut != want || out != "" {
-			t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want only %q", err, out, errOut, want)
+			t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want only %q", err, out, errOut, want)
 		}
 		h.now = h.now.Add(time.Second)
 	}
 	if api.asks() != 1 || h.refreshes != 1 {
-		t.Errorf("spot-go statusline asked Spotify %d times and started %d refreshes, want once each", api.asks(), h.refreshes)
+		t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want once each", api.asks(), h.refreshes)
 	}
 }
 
@@ -327,16 +327,16 @@ func TestStatuslineNeverLoggedInKeepsNothing(t *testing.T) {
 	harness := fakePlayback(t, ownState(true, soloist.Playing), &fakeWebAPI{})
 
 	for range 2 {
-		out, errOut, err := executeSplit(t, "statusline")
+		out, errOut, err := executeSplit(t, "status", "--line")
 		if want := "Error: " + errLoggedOut.Error() + "\n"; err != nil || out != "" || errOut != want {
-			t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want only %q", err, out, errOut, want)
+			t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want only %q", err, out, errOut, want)
 		}
 	}
 	if harness.logins != 0 || h.refreshes != 0 {
-		t.Errorf("spot-go statusline logged in %d times and started %d refreshes, want none", harness.logins, h.refreshes)
+		t.Errorf("spot-go status --line logged in %d times and started %d refreshes, want none", harness.logins, h.refreshes)
 	}
 	if entries, err := os.ReadDir(statuslineFolder); err != nil || len(entries) != 0 {
-		t.Errorf("spot-go statusline kept %v (%v), want nothing", entries, err)
+		t.Errorf("spot-go status --line kept %v (%v), want nothing", entries, err)
 	}
 }
 
@@ -348,18 +348,18 @@ func TestStatuslineLoggedOutKeepsWhy(t *testing.T) {
 	h.keep(t, 6*time.Second, paranoid(true, time.Minute), "")
 
 	for _, want := range []string{"🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:06 / 2:48 🎧\n", "", ""} {
-		out, errOut, err := executeSplit(t, "statusline")
+		out, errOut, err := executeSplit(t, "status", "--line")
 		wantErrOut := ""
 		if want == "" {
 			wantErrOut = "Error: " + errLoggedOut.Error() + "\n"
 		}
 		if err != nil || out != want || errOut != wantErrOut {
-			t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want %q, and %q", err, out, errOut, want, wantErrOut)
+			t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want %q, and %q", err, out, errOut, want, wantErrOut)
 		}
 		h.now = h.now.Add(time.Second)
 	}
 	if harness.logins != 1 || h.refreshes != 1 {
-		t.Errorf("spot-go statusline logged in %d times and started %d refreshes, want once each", harness.logins, h.refreshes)
+		t.Errorf("spot-go status --line logged in %d times and started %d refreshes, want once each", harness.logins, h.refreshes)
 	}
 }
 
@@ -377,15 +377,15 @@ func TestStatuslineWaitsForTheAnswer(t *testing.T) {
 		answered <- saveStatuslineAnswer(statuslineAnswer{At: h.now.Add(-time.Second), Status: paranoid(true, time.Minute)})
 	}()
 
-	out, errOut, err := executeSplit(t, "statusline")
+	out, errOut, err := executeSplit(t, "status", "--line")
 	if err := <-answered; err != nil {
 		t.Fatal(err)
 	}
 	if want := "🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:01 / 2:48 🎧\n"; err != nil || out != want || errOut != "" {
-		t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want %q", err, out, errOut, want)
+		t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want %q", err, out, errOut, want)
 	}
 	if api.asks() != 0 || h.refreshes != 1 {
-		t.Errorf("spot-go statusline asked Spotify %d times and started %d refreshes, want none and one", api.asks(), h.refreshes)
+		t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want none and one", api.asks(), h.refreshes)
 	}
 }
 
@@ -396,15 +396,15 @@ func TestStatuslineWaitsForTheAnswerOnlySoLong(t *testing.T) {
 	h.idle = true
 
 	start := time.Now()
-	out, errOut, err := executeSplit(t, "statusline")
+	out, errOut, err := executeSplit(t, "status", "--line")
 	if want := "Error: fail to ask Spotify what plays: no answer within 100ms\n"; err != nil || out != "" || errOut != want {
-		t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want only %q", err, out, errOut, want)
+		t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want only %q", err, out, errOut, want)
 	}
 	if waited := time.Since(start); waited < statuslineWait {
-		t.Errorf("spot-go statusline waited %v, want %v", waited, statuslineWait)
+		t.Errorf("spot-go status --line waited %v, want %v", waited, statuslineWait)
 	}
 	if api.asks() != 0 || h.refreshes != 1 {
-		t.Errorf("spot-go statusline asked Spotify %d times and started %d refreshes, want none and one", api.asks(), h.refreshes)
+		t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want none and one", api.asks(), h.refreshes)
 	}
 }
 
@@ -414,15 +414,15 @@ func TestStatuslineAsksItselfWhenItCantStartARefresh(t *testing.T) {
 	fakePlayback(t, ownState(true, soloist.Playing), api)
 	h.startErr = errors.New("no spot-go")
 
-	out, errOut, err := executeSplit(t, "statusline")
+	out, errOut, err := executeSplit(t, "status", "--line")
 	if want := "🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧\n"; err != nil || out != want || errOut != "" {
-		t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want %q", err, out, errOut, want)
+		t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want %q", err, out, errOut, want)
 	}
 	if api.asks() != 1 {
-		t.Errorf("spot-go statusline asked Spotify %d times, want once", api.asks())
+		t.Errorf("spot-go status --line asked Spotify %d times, want once", api.asks())
 	}
 	if answer, ok := readStatuslineAnswer(); !ok || !answer.At.Equal(h.now) {
-		t.Errorf("spot-go statusline kept %+v (%t), want what Spotify answered now", answer, ok)
+		t.Errorf("spot-go status --line kept %+v (%t), want what Spotify answered now", answer, ok)
 	}
 }
 
@@ -457,19 +457,19 @@ func TestStatuslineRefresh(t *testing.T) {
 				defer unlock()
 			}
 
-			out, errOut, err := executeSplit(t, "statusline", "--refresh")
+			out, errOut, err := executeSplit(t, "status", "--line", "--refresh")
 			if err != nil || out != "" || errOut != "" {
-				t.Fatalf("spot-go statusline --refresh = %v, wrote %q, and %q to standard error, want nothing", err, out, errOut)
+				t.Fatalf("spot-go status --line --refresh = %v, wrote %q, and %q to standard error, want nothing", err, out, errOut)
 			}
 			if api.asks() != tt.wantAsks || h.refreshes != 0 {
-				t.Fatalf("spot-go statusline --refresh asked Spotify %d times and started %d refreshes, want %d and none", api.asks(), h.refreshes, tt.wantAsks)
+				t.Fatalf("spot-go status --line --refresh asked Spotify %d times and started %d refreshes, want %d and none", api.asks(), h.refreshes, tt.wantAsks)
 			}
 			answer, ok := readStatuslineAnswer()
 			if tt.wantAsks > 0 && (!ok || !answer.At.Equal(h.now) || answer.Status == nil || !answer.Status.Playing) {
-				t.Errorf("spot-go statusline --refresh kept %+v (%t), want what Spotify answered now", answer, ok)
+				t.Errorf("spot-go status --line --refresh kept %+v (%t), want what Spotify answered now", answer, ok)
 			}
 			if tt.wantAsks == 0 && (!ok || !answer.At.Equal(h.now.Add(-tt.age))) {
-				t.Errorf("spot-go statusline --refresh kept %+v (%t), want the answer it found", answer, ok)
+				t.Errorf("spot-go status --line --refresh kept %+v (%t), want the answer it found", answer, ok)
 			}
 		})
 	}
@@ -522,22 +522,22 @@ func TestStartApartRunsOnItsOwn(t *testing.T) {
 	}
 }
 
-// statuslineLoggedOutEnv runs the test as spot-go statusline of someone who
+// statuslineLoggedOutEnv runs the test as spot-go status --line of someone who
 // never logged in, in TestLoggedOutStatuslineSavesNothing.
 const statuslineLoggedOutEnv = "SPOT_GO_TEST_STATUSLINE_LOGGED_OUT"
 
 func TestLoggedOutStatuslineSavesNothing(t *testing.T) {
 	if os.Getenv(statuslineLoggedOutEnv) == "1" {
 		startStatuslineRefresh = func() error {
-			t.Fatal("spot-go statusline started a refresh")
+			t.Fatal("spot-go status --line started a refresh")
 			return nil
 		}
 		var out, errOut bytes.Buffer
 		rootCmd.SetOut(&out)
 		rootCmd.SetErr(&errOut)
-		rootCmd.SetArgs([]string{"statusline"})
+		rootCmd.SetArgs([]string{"status", "--line"})
 		if err := rootCmd.Execute(); err != nil || out.Len() > 0 || errOut.String() != "Error: "+errLoggedOut.Error()+"\n" {
-			t.Fatalf("spot-go statusline = %v, wrote %q, and %q to standard error, want only %v", err, out.String(), errOut.String(), errLoggedOut)
+			t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want only %v", err, out.String(), errOut.String(), errLoggedOut)
 		}
 		return
 	}
@@ -548,7 +548,7 @@ func TestLoggedOutStatuslineSavesNothing(t *testing.T) {
 	}
 	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
 		if err == nil && path != dir {
-			err = errors.New("spot-go statusline made " + path)
+			err = errors.New("spot-go status --line made " + path)
 		}
 		return err
 	})
@@ -557,19 +557,25 @@ func TestLoggedOutStatuslineSavesNothing(t *testing.T) {
 	}
 }
 
-func TestStatuslineHelpHidesRefresh(t *testing.T) {
-	out, err := execute(t, "statusline", "--help")
-	if err != nil || !strings.Contains(out, "Claude Code") || strings.Contains(out, "--refresh") {
-		t.Fatalf("spot-go statusline --help = %v:\n%s\nwant the help of statusline, without --refresh", err, out)
+func TestStatusHelpHidesRefresh(t *testing.T) {
+	out, err := execute(t, "status", "--help")
+	if err != nil || !strings.Contains(out, "--line") || !strings.Contains(out, "Claude Code") || strings.Contains(out, "--refresh") {
+		t.Fatalf("spot-go status --help = %v:\n%s\nwant --line, without --refresh", err, out)
 	}
 }
 
-func TestStatuslineTakesNoArguments(t *testing.T) {
-	cmd, rest, err := rootCmd.Find([]string{"statusline", "now"})
-	if err != nil || cmd != statuslineCmd {
-		t.Fatalf("spot-go statusline now runs %v, %v, want statusline", cmd, err)
-	}
-	if err := cmd.ValidateArgs(rest); err == nil {
-		t.Fatal("spot-go statusline now takes now")
+func TestStatusLineTakesNeitherJSONNorQueue(t *testing.T) {
+	for _, flag := range []string{"--json", "--queue"} {
+		h := fakeStatusline(t)
+		api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
+		fakePlayback(t, ownState(true, soloist.Playing), api)
+
+		out, _, err := executeSplit(t, "status", "--line", flag)
+		if err == nil || !strings.Contains(err.Error(), "none of the others can be") || out != "" {
+			t.Errorf("spot-go status --line %s = %v, wrote %q, want it to fail", flag, err, out)
+		}
+		if api.asks() != 0 || h.refreshes != 0 {
+			t.Errorf("spot-go status --line %s asked Spotify %d times and started %d refreshes, want none", flag, api.asks(), h.refreshes)
+		}
 	}
 }

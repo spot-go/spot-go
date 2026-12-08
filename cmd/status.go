@@ -111,16 +111,47 @@ terminal, it shortens the names and the artists that don't fit its width.
 Spotify doesn't tell which ones were added to the queue, and which come from
 the playlist, album or podcast.
 
+With --line, it shows what plays on one line, for the status line of Claude
+Code, or of another program that runs a command for it: the song and its
+artists, or the episode and its podcast, and how far it played, such as
+
+  🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧
+
+▶ is a song or an episode that plays, and ⏸ one that is paused. It prints
+nothing when nothing is playing. With COLUMNS set, as Claude Code sets it, it
+keeps the line 4 columns narrower, as Claude Code asks, and shortens the name
+and the artists that don't fit, with …. On a status line too narrow for 8
+columns of them, it leaves out the last 🎧, then the bar, then the time. It
+has colors, though its output isn't a terminal, but with NO_COLOR set.
+
+A status line runs it often, so, unlike status, --line answers at once: it
+keeps what Spotify answered, and counts how far it played since. Once the
+answer is 5 seconds old, or the song ended, it shows it, and asks Spotify
+again in the background, for the next run. When it has no answer, or one
+over a minute old, it waits for the answer, up to 15 seconds, which it asks
+in the background too, so the next run finds it when Claude Code ends this
+one. When it can't tell what plays, as when spot-go isn't logged in, or
+Spotify doesn't answer, it prints nothing, says why on standard error, and
+still exits with status 0, so a status line script that runs it shows its
+other lines.
+
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,
 		Example: `  spot-go status
   spot-go status --queue
   spot-go status --json | jq -r '.item.name // empty'
-  spot-go status --queue --json | jq -r '.queue[].name'`,
+  spot-go status --queue --json | jq -r '.queue[].name'
+  spot-go status --line
+
+  # The status line of Claude Code, in ~/.claude/settings.json
+  "statusLine": {"type": "command", "command": "spot-go status --line", "refreshInterval": 1}`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		SilenceUsage:      true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if statusLine || statuslineRefresh {
+				return statusline(cmd)
+			}
 			return spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
 				ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 				defer cancel()
@@ -160,6 +191,11 @@ func colorWriter(w io.Writer, env []string) *colorprofile.Writer {
 func init() {
 	statusCmd.Flags().BoolVar(&statusAsJSON, "json", false, "print the status as JSON")
 	statusCmd.Flags().BoolVar(&statusQueue, "queue", false, "also show the next 20 songs and episodes in the queue")
+	statusCmd.Flags().BoolVar(&statusLine, statusLineFlag, false, "show it on one line, for status lines, such as the one of Claude Code")
+	statusCmd.Flags().BoolVar(&statuslineRefresh, statuslineRefreshFlag, false, "ask Spotify what plays for the next runs of --line, and print nothing")
+	_ = statusCmd.Flags().MarkHidden(statuslineRefreshFlag)
+	statusCmd.MarkFlagsMutuallyExclusive(statusLineFlag, "json")
+	statusCmd.MarkFlagsMutuallyExclusive(statusLineFlag, "queue")
 	rootCmd.AddCommand(statusCmd)
 }
 

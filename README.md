@@ -19,9 +19,9 @@ A Spotify terminal UI that uses up to 74% less memory than the Spotify app, and 
 - [Running](#running)
 - [Commands](#commands)
   - [status](#status)
+  - [Status line (Claude Code)](#status-line-claude-code)
   - [play, pause and toggle](#play-pause-and-toggle)
   - [devices (list and move)](#devices-list-and-move)
-  - [statusline (Claude Code)](#statusline-claude-code)
   - [Shell completion](#shell-completion)
   - [Sharing the login](#sharing-the-login)
 - [Keys](#keys)
@@ -218,7 +218,38 @@ Queue
 
 On a terminal, it shortens the names and the artists that don't fit its width, with `…`. When nothing plays next, it shows `Nothing plays next`. Spotify only tells what plays next: it doesn't tell which songs you added to the queue and which come from the playlist, album or podcast, and it may list the songs of a short one again to fill the 20. With `--json`, the queue is in `queue`, a list of items as `item` is, and empty when nothing plays next; without `--queue`, `queue` is left out. When Spotify doesn't say what plays next, `--queue` still shows what plays, and then fails. With `--json`, it only fails, as its JSON has all of it or nothing.
 
+`spot-go status --line` shows it on one line, for the status line of Claude Code (see [Status line](#status-line-claude-code)).
+
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
+
+### Status line (Claude Code)
+
+`spot-go status --line` shows what Spotify is playing, on any device, on one line, for the [status line of Claude Code](https://code.claude.com/docs/en/statusline): the song and its artists, or the episode and its podcast, and how far it played, as a bar, in the player's green, and as time:
+
+```
+$ spot-go status --line
+🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧
+```
+
+`▶` is a song or an episode that plays, and `⏸` one that is paused. An ad shows `An ad`. It prints nothing when nothing is playing, so the status line has no line for it then. With `COLUMNS` set, as Claude Code sets it, it keeps the line 4 columns narrower, as Claude Code asks, and shortens the name and the artists that don't fit, with `…`. On a status line too narrow for 8 columns of them, it leaves out the last `🎧`, then the bar, then the time. It has colors, though Claude Code doesn't run it on a terminal, but with `NO_COLOR` set. It doesn't combine with `--json` or `--queue`.
+
+To show it in Claude Code, set it as the command of the status line in `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "spot-go status --line",
+    "refreshInterval": 1
+  }
+}
+```
+
+With `refreshInterval`, Claude Code runs it every second, so the bar and the time move while Claude Code waits for you too. Without it, they move only when the status line changes, as when Claude Code answers. When you have a status line script already, run `spot-go status --line` from it, where you want the line: Claude Code shows each line the script prints as a line of the status line.
+
+The status line runs it often, so, unlike `spot-go status`, it answers at once, without asking Spotify each time, which takes some 300 milliseconds. It keeps what Spotify answered in `statusline.json`, in spot-go's cache folder (`~/Library/Caches/spot-go` on macOS, `~/.cache/spot-go` on Linux), and counts how far it played since. Once the answer is 5 seconds old, or the song ended, it still shows it, and asks Spotify again in the background, for the next run, so with `refreshInterval` a pause, another song or a move to another device shows within some 5 seconds, as in the player. When it has no answer yet, or one over a minute old, as after a night, it waits for the answer, up to 15 seconds, which it asks in the background too: Claude Code ends a run of the status line when the status line changes meanwhile, and the next run then finds the answer. However many Claude Code sessions run it, one run at a time asks Spotify.
+
+When it can't tell what plays, as when spot-go isn't logged in, or Spotify doesn't answer, it prints nothing, says why on standard error, and still exits with status 0, so a status line script that runs it shows its other lines. It keeps why it couldn't ask for 5 seconds too, as it keeps an answer. Before you first log in with spot-go, it keeps nothing.
 
 ### play, pause and toggle
 
@@ -260,35 +291,6 @@ Moving the playback to spot-go's own device while its Soloist doesn't run starts
 ```
 
 For example, `spot-go devices --json | jq -r '.[] | select(.is_active) | .name'` prints the name of the device Spotify plays on. As in the player, the list only has the devices that are online with your account.
-
-### statusline (Claude Code)
-
-`spot-go statusline` shows what Spotify is playing, on any device, on one line, for the [status line of Claude Code](https://code.claude.com/docs/en/statusline): the song and its artists, or the episode and its podcast, and how far it played, as a bar, in the player's green, and as time:
-
-```
-$ spot-go statusline
-🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧
-```
-
-`▶` is a song or an episode that plays, and `⏸` one that is paused. An ad shows `An ad`. It prints nothing when nothing is playing, so the status line has no line for it then. With `COLUMNS` set, as Claude Code sets it, it keeps the line 4 columns narrower, as Claude Code asks, and shortens the name and the artists that don't fit, with `…`. On a status line too narrow for 8 columns of them, it leaves out the last `🎧`, then the bar, then the time. It has colors, though Claude Code doesn't run it on a terminal, but with `NO_COLOR` set.
-
-To show it in Claude Code, set it as the command of the status line in `~/.claude/settings.json`:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "spot-go statusline",
-    "refreshInterval": 1
-  }
-}
-```
-
-With `refreshInterval`, Claude Code runs it every second, so the bar and the time move while Claude Code waits for you too. Without it, they move only when the status line changes, as when Claude Code answers. When you have a status line script already, run `spot-go statusline` from it, where you want the line: Claude Code shows each line the script prints as a line of the status line.
-
-The status line runs it often, so it answers at once, without asking Spotify each time, which takes some 300 milliseconds. It keeps what Spotify answered in `statusline.json`, in spot-go's cache folder (`~/Library/Caches/spot-go` on macOS, `~/.cache/spot-go` on Linux), and counts how far it played since. Once the answer is 5 seconds old, or the song ended, it still shows it, and asks Spotify again in the background, for the next run, so with `refreshInterval` a pause, another song or a move to another device shows within some 5 seconds, as in the player. When it has no answer yet, or one over a minute old, as after a night, it waits for the answer, up to 15 seconds, which it asks in the background too: Claude Code ends a run of the status line when the status line changes meanwhile, and the next run then finds the answer. However many Claude Code sessions run it, one run at a time asks Spotify.
-
-When it can't tell what plays, as when spot-go isn't logged in, or Spotify doesn't answer, it prints nothing, says why on standard error, and still exits with status 0, so a status line script that runs it shows its other lines. It keeps why it couldn't ask for 5 seconds too, as it keeps an answer. Before you first log in with spot-go, it keeps nothing.
 
 ### Shell completion
 

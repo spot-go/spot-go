@@ -58,13 +58,18 @@ const (
 	// bar and the time.
 	statuslineMinColumns = 8
 
-	// statuslineRefreshFlag makes statusline ask Spotify what plays and keep
-	// the answer for the next runs, and print nothing: the run that found
-	// its answer old starts statusline again with it, in the background.
+	// statusLineFlag makes status show what plays on one line, for status
+	// lines: see statusline.
+	statusLineFlag = "line"
+	// statuslineRefreshFlag makes status ask Spotify what plays and keep the
+	// answer for the next runs of status --line, and print nothing: the run
+	// that found its answer old starts status again with it, in the
+	// background.
 	statuslineRefreshFlag = "refresh"
 )
 
 var (
+	statusLine        bool
 	statuslineRefresh bool
 
 	// statuslineFolder has the answer statusline keeps, and the lock of the
@@ -76,79 +81,39 @@ var (
 	statuslineWait   = requestTimeout
 	readSettings     = config.Read
 
-	// startStatuslineRefresh starts spot-go statusline --refresh, in the
+	// startStatuslineRefresh starts spot-go status --line --refresh, in the
 	// background, which the tests fake.
 	startStatuslineRefresh = func() error {
 		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		return startApart(exe, "statusline", "--"+statuslineRefreshFlag)
+		return startApart(exe, "status", "--"+statusLineFlag, "--"+statuslineRefreshFlag)
 	}
 
 	statuslineTitle = lipgloss.NewStyle().Bold(true).Foreground(styles.LipglossColorLightGrey)
 	statuslineBy    = lipgloss.NewStyle().Foreground(styles.LipglossColorLightGrey)
-
-	statuslineCmd = &cobra.Command{
-		Use:   "statusline",
-		Short: "Show what Spotify is playing on one line, for the Claude Code status line",
-		Long: `Show what Spotify is playing, on any device, on one line, for the status line
-of Claude Code: the song and its artists, or the episode and its podcast, and
-how far it played, as a bar and as time, such as
-
-  🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧
-
-▶ is a song or an episode that plays, and ⏸ one that is paused. It prints
-nothing when nothing is playing. With COLUMNS set, as Claude Code sets it, it
-keeps the line 4 columns narrower, as Claude Code asks, and shortens the name
-and the artists that don't fit, with …. On a status line too narrow for 8
-columns of them, it leaves out the last 🎧, then the bar, then the time. It
-has colors, though its output isn't a terminal, but with NO_COLOR set.
-
-The status line runs it often, so it answers at once: it keeps what Spotify
-answered, and counts how far it played since. Once the answer is 5 seconds
-old, or the song ended, it shows it, and asks Spotify again in the
-background, for the next run. When it has no answer, or one over a minute
-old, it waits for the answer, up to 15 seconds, which it asks in the
-background too, so the next run finds it when Claude Code ends this one.
-
-When it can't tell what plays, as when spot-go isn't logged in, or Spotify
-doesn't answer, it prints nothing, says why on standard error, and still
-exits with status 0, so a status line script that runs it shows its other
-lines. It uses the Spotify login of spot-go, so log in with spot-go first.
-It runs while spot-go runs too.`,
-		Example: `  spot-go statusline
-
-  # In ~/.claude/settings.json
-  "statusLine": {"type": "command", "command": "spot-go statusline", "refreshInterval": 1}`,
-		Args:              cobra.NoArgs,
-		ValidArgsFunction: cobra.NoFileCompletions,
-		SilenceUsage:      true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if statuslineRefresh {
-				return refreshStatusline(cmd)
-			}
-			if err := showStatusline(cmd); err != nil {
-				// Not as the error of the command, which would blank the
-				// whole status line of a script that runs statusline.
-				fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
-			}
-			return nil
-		},
-	}
 )
-
-func init() {
-	statuslineCmd.Flags().BoolVar(&statuslineRefresh, statuslineRefreshFlag, false, "ask Spotify what plays for the next runs, and print nothing")
-	_ = statuslineCmd.Flags().MarkHidden(statuslineRefreshFlag)
-	rootCmd.AddCommand(statuslineCmd)
-}
 
 func statuslineFile() string { return filepath.Join(statuslineFolder, "statusline.json") }
 func statuslineLock() string { return filepath.Join(statuslineFolder, "statusline.lock") }
 
-// showStatusline shows what plays, as statusline does, or returns why it
-// can't tell.
+// statusline runs status --line: it shows what plays on one line, or, when
+// it can't tell, says why on standard error, but doesn't fail, which would
+// blank the whole status line of a script that runs it. With --refresh, it
+// asks Spotify for the next runs instead, in the background.
+func statusline(cmd *cobra.Command) error {
+	if statuslineRefresh {
+		return refreshStatusline(cmd)
+	}
+	if err := showStatusline(cmd); err != nil {
+		fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+	}
+	return nil
+}
+
+// showStatusline shows what plays on one line, or returns why it can't
+// tell.
 func showStatusline(cmd *cobra.Command) error {
 	answer, ok := readStatuslineAnswer()
 	switch {

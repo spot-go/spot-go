@@ -18,6 +18,8 @@ Repeat    on
 
 An episode shows its podcast in place of the artist and album, and an ad shows `An ad`. Progress shows how far it played as a bar, in the player's green on a terminal, then as time; without a duration, as for a local file, it shows only the time. The bar has no colors when the output isn't a terminal, or with `NO_COLOR` set. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
 
+`spot-go status --line` shows it on one line, for the status line of Claude Code (see [Status line](/docs/commands/status-line)).
+
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
 
 ## JSON
