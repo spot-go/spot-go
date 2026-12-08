@@ -23,38 +23,48 @@ import (
 )
 
 // statuslineHarness is statusline at now, which the test moves, with the
-// answers it keeps in a folder of the test, and spot-go's settings saved.
-// refreshes is how many times it started statusline --refresh in the
+// answers it keeps in a folder of the test, and a login of spot-go saved.
+// refreshes is how many times it started status --line --refresh in the
 // background, which runs at once, as if it ran in the background and was
-// done, but with idle, or fails to start with startErr.
+// done, and calls onStart first. With idle, it does nothing, as when another
+// run asks Spotify already, and with refreshErr, it fails without an answer.
+// It fails to start with startErr.
 type statuslineHarness struct {
-	now       time.Time
-	refreshes int
-	idle      bool
-	startErr  error
+	now        time.Time
+	refreshes  int
+	idle       bool
+	refreshErr error
+	startErr   error
+	onStart    func()
 }
 
 func fakeStatusline(t *testing.T) *statuslineHarness {
 	t.Helper()
 
 	h := &statuslineHarness{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
-	oldFolder, oldNow, oldWait, oldRead, oldStart := statuslineFolder, statuslineNow, statuslineWait, readSettings, startStatuslineRefresh
+	oldFolder, oldNow, oldWait, oldLogin, oldStart := statuslineFolder, statuslineNow, statuslineWait, savedLogin, startStatuslineRefresh
 	statuslineFolder = t.TempDir()
 	statuslineNow = func() time.Time { return h.now }
 	statuslineWait = 100 * time.Millisecond
-	readSettings = func() error { return nil }
-	startStatuslineRefresh = func() error {
+	savedLogin = func() (bool, error) { return true, nil }
+	startStatuslineRefresh = func() (func() error, error) {
 		h.refreshes++
-		if h.startErr != nil || h.idle {
-			return h.startErr
+		if h.startErr != nil {
+			return nil, h.startErr
 		}
-		_ = refreshStatusline(statusCmd)
-		return nil
+		if h.onStart != nil {
+			h.onStart()
+		}
+		err := h.refreshErr
+		if !h.idle && err == nil {
+			err = refreshStatusline(statusCmd)
+		}
+		return func() error { return err }, nil
 	}
 	// The width of the terminal that runs the tests.
 	t.Setenv("COLUMNS", "")
 	t.Cleanup(func() {
-		statuslineFolder, statuslineNow, statuslineWait, readSettings, startStatuslineRefresh = oldFolder, oldNow, oldWait, oldRead, oldStart
+		statuslineFolder, statuslineNow, statuslineWait, savedLogin, startStatuslineRefresh = oldFolder, oldNow, oldWait, oldLogin, oldStart
 	})
 	return h
 }
@@ -323,7 +333,7 @@ func TestStatuslineKeepsWhyItFailed(t *testing.T) {
 
 func TestStatuslineNeverLoggedInKeepsNothing(t *testing.T) {
 	h := fakeStatusline(t)
-	readSettings = func() error { return config.ErrNoSettings }
+	savedLogin = func() (bool, error) { return false, nil }
 	harness := fakePlayback(t, ownState(true, soloist.Playing), &fakeWebAPI{})
 
 	for range 2 {
@@ -372,10 +382,11 @@ func TestStatuslineWaitsForTheAnswer(t *testing.T) {
 	h.idle = true
 	statuslineWait = 10 * time.Second
 	answered := make(chan error, 1)
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		answered <- saveStatuslineAnswer(statuslineAnswer{At: h.now.Add(-time.Second), Status: paranoid(true, time.Minute)})
-	}()
+	h.onStart = func() {
+		go func() {
+			answered <- saveStatuslineAnswer(statuslineAnswer{At: h.now.Add(-time.Second), Status: paranoid(true, time.Minute)})
+		}()
+	}
 
 	out, errOut, err := executeSplit(t, "status", "--line")
 	if err := <-answered; err != nil {
@@ -426,16 +437,85 @@ func TestStatuslineAsksItselfWhenItCantStartARefresh(t *testing.T) {
 	}
 }
 
+func TestStatuslineAsksItselfWhenItsRefreshFails(t *testing.T) {
+	h := fakeStatusline(t)
+	api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
+	fakePlayback(t, ownState(true, soloist.Playing), api)
+	h.keep(t, 2*time.Minute, paranoid(false, 10*time.Second), "")
+	h.refreshErr = errors.New("exit status 1")
+	statuslineWait = 10 * time.Second
+
+	start := time.Now()
+	out, errOut, err := executeSplit(t, "status", "--line")
+	if want := "🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧\n"; err != nil || out != want || errOut != "" {
+		t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want %q", err, out, errOut, want)
+	}
+	if waited := time.Since(start); waited >= statuslineWait {
+		t.Errorf("spot-go status --line waited %v for the refresh that failed", waited)
+	}
+	if api.asks() != 1 || h.refreshes != 1 {
+		t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want once each", api.asks(), h.refreshes)
+	}
+	if answer, ok := readStatuslineAnswer(); !ok || !answer.At.Equal(h.now) {
+		t.Errorf("spot-go status --line kept %+v (%t), want what Spotify answered now", answer, ok)
+	}
+}
+
+func TestStatuslineMakesItsFolder(t *testing.T) {
+	h := fakeStatusline(t)
+	api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
+	fakePlayback(t, ownState(true, soloist.Playing), api)
+	statuslineFolder = filepath.Join(statuslineFolder, "spot-go")
+
+	out, errOut, err := executeSplit(t, "status", "--line")
+	if want := "🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧\n"; err != nil || out != want || errOut != "" {
+		t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want %q", err, out, errOut, want)
+	}
+	if api.asks() != 1 || h.refreshes != 1 {
+		t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want once each", api.asks(), h.refreshes)
+	}
+	info, err := os.Stat(statuslineFolder)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Errorf("spot-go status --line made %s as %v (%v), want it only the user opens", statuslineFolder, info, err)
+	}
+}
+
+func TestStatuslineKeepsWhatItCant(t *testing.T) {
+	h := fakeStatusline(t)
+	api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
+	fakePlayback(t, ownState(true, soloist.Playing), api)
+	if err := os.Mkdir(statuslineFile(), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := executeSplit(t, "status", "--line", "--refresh")
+	if err == nil || !strings.Contains(err.Error(), "fail to keep what Spotify answered") {
+		t.Fatalf("spot-go status --line --refresh = %v, want it to fail to keep the answer", err)
+	}
+	h.refreshErr = err
+	out, errOut, err := executeSplit(t, "status", "--line")
+	if want := "🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧\n"; err != nil || out != want || !strings.HasPrefix(errOut, "Error: fail to keep what Spotify answered") {
+		t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want %q, and why it didn't keep it", err, out, errOut, want)
+	}
+	if api.asks() != 2 || h.refreshes != 1 {
+		t.Errorf("spot-go status --line asked Spotify %d times and started %d refreshes, want twice and once", api.asks(), h.refreshes)
+	}
+}
+
 func TestStatuslineRefresh(t *testing.T) {
 	tests := []struct {
 		name string
 		keep bool
 		age  time.Duration
 		// locked makes another run hold the lock of the refresh.
-		locked   bool
+		locked bool
+		// noFolder makes the refresh run before the folder of the answer
+		// exists.
+		noFolder bool
 		wantAsks int
 	}{
 		{name: "nothing kept", wantAsks: 1},
+		{name: "no folder", noFolder: true, wantAsks: 1},
 		{name: "old", keep: true, age: 6 * time.Second, wantAsks: 1},
 		{name: "too old", keep: true, age: 2 * time.Minute, wantAsks: 1},
 		{name: "fresh since", keep: true, age: time.Second},
@@ -446,6 +526,9 @@ func TestStatuslineRefresh(t *testing.T) {
 			h := fakeStatusline(t)
 			api := &fakeWebAPI{device: "phone", playing: true, loaded: true}
 			fakePlayback(t, ownState(true, soloist.Playing), api)
+			if tt.noFolder {
+				statuslineFolder = filepath.Join(statuslineFolder, "spot-go")
+			}
 			if tt.keep {
 				h.keep(t, tt.age, paranoid(false, 10*time.Second), "")
 			}
@@ -476,35 +559,43 @@ func TestStatuslineRefresh(t *testing.T) {
 }
 
 // apartEnv runs the test as the spot-go that starts a program apart, in
-// TestStartApartRunsOnItsOwn, which writes to the file in apartFileEnv once
-// it slept.
+// TestStartApartRunsOnItsOwn, which waits for the file in apartGoEnv, and
+// then writes to the file in apartFileEnv.
 const (
 	apartEnv     = "SPOT_GO_TEST_APART"
+	apartGoEnv   = "SPOT_GO_TEST_APART_GO"
 	apartFileEnv = "SPOT_GO_TEST_APART_FILE"
 )
 
 func TestStartApartRunsOnItsOwn(t *testing.T) {
 	if os.Getenv(apartEnv) == "1" {
-		if err := startApart("/bin/sh", "-c", `sleep 2; echo done > "$0"`, os.Getenv(apartFileEnv)); err != nil {
+		script := `while [ ! -e "$0" ]; do sleep 0.05; done; echo done > "$1"`
+		if _, err := startApart("/bin/sh", "-c", script, os.Getenv(apartGoEnv), os.Getenv(apartFileEnv)); err != nil {
 			os.Exit(3)
 		}
 		os.Exit(0)
 	}
 
-	done := filepath.Join(t.TempDir(), "done")
-	c := exec.Command(os.Args[0], "-test.run=^TestStartApartRunsOnItsOwn$")
-	c.Env = append(os.Environ(), apartEnv+"=1", apartFileEnv+"="+done)
+	dir := t.TempDir()
+	goFile, done := filepath.Join(dir, "go"), filepath.Join(dir, "done")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartApartRunsOnItsOwn$")
+	c.Env = append(os.Environ(), apartEnv+"=1", apartGoEnv+"="+goFile, apartFileEnv+"="+done)
 	// In a process group of its own, as Claude Code may end all of it.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	start := time.Now()
+	c.WaitDelay = time.Second
 	out, err := c.CombinedOutput()
+	if errors.Is(err, exec.ErrWaitDelay) || ctx.Err() != nil {
+		t.Fatalf("the run didn't end, as the program it started apart kept its output open:\n%s", out)
+	}
 	if err != nil {
 		t.Fatalf("%v:\n%s", err, out)
 	}
-	if took := time.Since(start); took >= 2*time.Second {
-		t.Errorf("the run took %v, as the program it started apart kept its output open", took)
-	}
 	_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	if err := os.WriteFile(goFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -522,15 +613,40 @@ func TestStartApartRunsOnItsOwn(t *testing.T) {
 	}
 }
 
+func TestStartApartWaitsForItsEnd(t *testing.T) {
+	for _, tt := range []struct {
+		code     string
+		wantFail bool
+	}{{code: "0"}, {code: "3", wantFail: true}} {
+		wait, err := startApart("/bin/sh", "-c", "exit "+tt.code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(); (err != nil) != tt.wantFail {
+			t.Errorf("the wait of a program that exits with status %s = %v, want it to fail: %t", tt.code, err, tt.wantFail)
+		}
+	}
+}
+
 // statuslineLoggedOutEnv runs the test as spot-go status --line of someone who
-// never logged in, in TestLoggedOutStatuslineSavesNothing.
-const statuslineLoggedOutEnv = "SPOT_GO_TEST_STATUSLINE_LOGGED_OUT"
+// never logged in, in TestLoggedOutStatuslineSavesNothing, and
+// statuslineOpenedEnv as someone who opened spot-go, which saves its settings,
+// but never logged in.
+const (
+	statuslineLoggedOutEnv = "SPOT_GO_TEST_STATUSLINE_LOGGED_OUT"
+	statuslineOpenedEnv    = "SPOT_GO_TEST_STATUSLINE_OPENED"
+)
 
 func TestLoggedOutStatuslineSavesNothing(t *testing.T) {
 	if os.Getenv(statuslineLoggedOutEnv) == "1" {
-		startStatuslineRefresh = func() error {
+		if os.Getenv(statuslineOpenedEnv) == "1" {
+			if err := config.Load(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		startStatuslineRefresh = func() (func() error, error) {
 			t.Fatal("spot-go status --line started a refresh")
-			return nil
+			return nil, nil
 		}
 		var out, errOut bytes.Buffer
 		rootCmd.SetOut(&out)
@@ -539,22 +655,33 @@ func TestLoggedOutStatuslineSavesNothing(t *testing.T) {
 		if err := rootCmd.Execute(); err != nil || out.Len() > 0 || errOut.String() != "Error: "+errLoggedOut.Error()+"\n" {
 			t.Fatalf("spot-go status --line = %v, wrote %q, and %q to standard error, want only %v", err, out.String(), errOut.String(), errLoggedOut)
 		}
+		if _, err := os.Stat(statuslineFolder); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("spot-go status --line made %s (%v), want nothing kept", statuslineFolder, err)
+		}
 		return
 	}
 
-	dir := t.TempDir()
-	if out, err := rerunIn(t, dir, "TestLoggedOutStatuslineSavesNothing", statuslineLoggedOutEnv); err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
-		if err == nil && path != dir {
-			err = errors.New("spot-go status --line made " + path)
+	t.Run("never opened", func(t *testing.T) {
+		dir := t.TempDir()
+		if out, err := rerunIn(t, dir, "TestLoggedOutStatuslineSavesNothing", statuslineLoggedOutEnv); err != nil {
+			t.Fatalf("%v:\n%s", err, out)
 		}
-		return err
+		err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err == nil && path != dir {
+				err = errors.New("spot-go status --line made " + path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Run("opened", func(t *testing.T) {
+		t.Setenv(statuslineOpenedEnv, "1")
+		if out, err := rerunIn(t, t.TempDir(), "TestLoggedOutStatuslineSavesNothing", statuslineLoggedOutEnv); err != nil {
+			t.Fatalf("%v:\n%s", err, out)
+		}
+	})
 }
 
 func TestStatusHelpHidesRefresh(t *testing.T) {

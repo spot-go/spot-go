@@ -74,19 +74,33 @@ var (
 
 	// statuslineFolder has the answer statusline keeps, and the lock of the
 	// run that asks Spotify in the background. The tests change it, and
-	// statuslineNow, which is time.Now, statuslineWait, how long statusline
-	// waits for an answer, and readSettings, which is config.Read.
+	// statuslineNow, which is time.Now, and statuslineWait, how long
+	// statusline waits for an answer.
 	statuslineFolder = config.CachePath
 	statuslineNow    = time.Now
 	statuslineWait   = requestTimeout
-	readSettings     = config.Read
+
+	// savedLogin reports whether spot-go saved a login, which the tests
+	// fake: not before you first log in with spot-go, though opening spot-go
+	// saves its settings already.
+	savedLogin = func() (bool, error) {
+		err := config.Read()
+		if errors.Is(err, config.ErrNoSettings) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		auth := config.AppSettings.Auth
+		return auth != nil && auth.Token != nil, nil
+	}
 
 	// startStatuslineRefresh starts spot-go status --line --refresh, in the
-	// background, which the tests fake.
-	startStatuslineRefresh = func() error {
+	// background, as startApart does, which the tests fake.
+	startStatuslineRefresh = func() (func() error, error) {
 		exe, err := os.Executable()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		return startApart(exe, "status", "--"+statusLineFlag, "--"+statuslineRefreshFlag)
 	}
@@ -123,7 +137,7 @@ func showStatusline(cmd *cobra.Command) error {
 			return err
 		}
 	case answer.stale(statuslineNow()):
-		_ = startStatuslineRefresh()
+		_, _ = startStatuslineRefresh()
 	}
 	if answer.Error != "" {
 		return errors.New(answer.Error)
@@ -138,45 +152,71 @@ func showStatusline(cmd *cobra.Command) error {
 // background keeps the answer for the next runs when Claude Code ends this
 // one before Spotify answers, as it does once the status line changes
 // meanwhile, and only one of the runs that wait asks Spotify. When it can't
-// start that run, it asks Spotify itself. When spot-go never logged in, it
-// keeps nothing, and fails with errLoggedOut.
+// start that run, or that run fails without an answer, it asks Spotify
+// itself. When spot-go never logged in, it keeps nothing, and fails with
+// errLoggedOut.
 func waitStatusline(cmd *cobra.Command, kept time.Time) (statuslineAnswer, error) {
-	if err := readSettings(); errors.Is(err, config.ErrNoSettings) {
-		return statuslineAnswer{}, errLoggedOut
-	} else if err != nil {
+	if saved, err := savedLogin(); err != nil {
 		return statuslineAnswer{}, err
+	} else if !saved {
+		return statuslineAnswer{}, errLoggedOut
 	}
-	if err := startStatuslineRefresh(); err != nil {
-		return askStatusline(cmd)
+	wait, err := startStatuslineRefresh()
+	if err != nil {
+		return askStatuslineHere(cmd), nil
 	}
+	ended := make(chan error, 1)
+	go func() { ended <- wait() }()
+	tick := time.NewTicker(statuslineWaitEvery)
+	defer tick.Stop()
 	deadline := time.Now().Add(statuslineWait)
+	failed := false
 	for {
 		if answer, ok := readStatuslineAnswer(); ok && !answer.At.Equal(kept) && answer.shown(statuslineNow()) {
 			return answer, nil
 		}
+		if failed {
+			return askStatuslineHere(cmd), nil
+		}
 		if !time.Now().Before(deadline) {
 			return statuslineAnswer{}, fmt.Errorf("fail to ask Spotify what plays: no answer within %v", statuslineWait)
 		}
-		time.Sleep(statuslineWaitEvery)
+		select {
+		case err := <-ended:
+			ended, failed = nil, err != nil
+		case <-tick.C:
+		}
 	}
 }
 
 // startApart starts the program name with args, and leaves it running, in a
 // session of its own, so it goes on when Claude Code ends the run that
 // started it, even with all of its process group. Its standard streams are
-// /dev/null, so Claude Code doesn't wait for it either.
-func startApart(name string, args ...string) error {
+// /dev/null, so Claude Code doesn't wait for it either. It returns wait,
+// which waits for the program to end, and fails when the program failed.
+func startApart(name string, args ...string) (wait func() error, err error) {
 	c := exec.Command(name, args...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	return c.Process.Release()
+	return c.Wait, nil
+}
+
+// askStatuslineHere asks Spotify what plays, as askStatusline does, for a
+// run of statusline that can't have it asked in the background. When it
+// can't keep what plays, it says why on standard error, but still shows it.
+func askStatuslineHere(cmd *cobra.Command) statuslineAnswer {
+	answer, err := askStatusline(cmd)
+	if err != nil && answer.Error == "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+	}
+	return answer
 }
 
 // askStatusline asks Spotify what plays, and keeps the answer for the next
 // runs: what plays, or why it couldn't ask, but a signal that interrupted
-// it. The error is why it couldn't ask.
+// it. The error is why it didn't keep the answer.
 func askStatusline(cmd *cobra.Command) (statuslineAnswer, error) {
 	var status spotify.Status
 	err := spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
@@ -193,16 +233,23 @@ func askStatusline(cmd *cobra.Command) (statuslineAnswer, error) {
 		s := statusJSONOf(status, nil)
 		answer.Status = &s
 	}
-	if !errors.Is(err, errInterrupted) {
-		_ = saveStatuslineAnswer(answer)
+	if errors.Is(err, errInterrupted) {
+		return answer, err
 	}
-	return answer, err
+	if err := saveStatuslineAnswer(answer); err != nil {
+		return answer, fmt.Errorf("fail to keep what Spotify answered: %w", err)
+	}
+	return answer, nil
 }
 
 // refreshStatusline asks Spotify what plays for the next runs of statusline,
 // in the background, unless another run asks already, or asked since the run
-// that started it found the answer old.
+// that started it found the answer old. It fails when it didn't keep an
+// answer, so the run that waits for it asks Spotify itself.
 func refreshStatusline(cmd *cobra.Command) error {
+	if err := os.MkdirAll(statuslineFolder, 0700); err != nil {
+		return err
+	}
 	unlock, err := path.Lock(cmd.Context(), statuslineLock(), 0)
 	if errors.Is(err, path.ErrLocked) {
 		return nil
