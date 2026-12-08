@@ -8,6 +8,42 @@ A Spotify terminal UI.
 
 The documentation is at [spot-go.github.io/spot-go](https://spot-go.github.io/spot-go/).
 
+## Contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+  - [Homebrew](#homebrew)
+  - [Arch Linux](#arch-linux)
+  - [Debian, Ubuntu, Fedora, Alpine](#debian-ubuntu-fedora-alpine)
+  - [Nix](#nix)
+  - [Install script](#install-script)
+  - [go install](#go-install)
+- [Running](#running)
+- [Commands](#commands)
+  - [status](#status)
+  - [play, pause and toggle](#play-pause-and-toggle)
+  - [devices (list and move)](#devices-list-and-move)
+  - [Shell completion](#shell-completion)
+  - [Sharing the login](#sharing-the-login)
+- [Keys](#keys)
+- [Liked Songs](#liked-songs)
+- [Player](#player)
+- [Devices](#devices)
+- [Quitting](#quitting)
+  - [Media keys after quitting](#media-keys-after-quitting)
+- [Queue](#queue)
+- [Search](#search)
+- [Playlist order](#playlist-order)
+- [Podcasts](#podcasts)
+- [Artists](#artists)
+- [Albums](#albums)
+- [CPU and memory](#cpu-and-memory)
+  - [How it was measured](#how-it-was-measured)
+- [Debugging](#debugging)
+- [Spotify app settings](#spotify-app-settings)
+- [Releasing](#releasing)
+- [License](#license)
+
 ## Requirements
 
 - A Spotify Premium account. Spotify only lets the few accounts on the user list of spot-go's own Spotify app use it, so with another account you log in with your own Spotify app (see [Spotify app settings](#spotify-app-settings)).
