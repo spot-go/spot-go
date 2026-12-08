@@ -2,9 +2,13 @@ package player
 
 import (
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/spot-go/spot-go/internal/media"
 )
 
 func playingOnPhone() *fakeAPI {
@@ -94,6 +98,63 @@ func TestResumeWithNothingPlayingUsesSpotGo(t *testing.T) {
 		t.Fatalf("selected = %q, want Jazz: k moved the cursor", got)
 	}
 	h.wantView("⏸")
+}
+
+// nothingLoadedOnSpotGo is Spotify playing on spot-go's own device with
+// nothing loaded there, as right after Soloist became the device Spotify
+// plays on, once Back in Black played last, from the Rock playlist.
+func nothingLoadedOnSpotGo() *fakeAPI {
+	api := newFakeAPI()
+	api.device, api.deviceName, api.volume, api.idle = testDeviceID, "spot-go@laptop", 70, true
+	api.recent = []recentPlay{{"playlist", "spotify:playlist:p0", time.Now().Add(-time.Hour)}}
+	api.lastSong = albumTrackURI("Back in Black")
+	api.onPlay = backInBlackPlays
+	return api
+}
+
+func TestResumeWithNothingLoadedPlaysWhatPlayedLast(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		press tea.Msg
+	}{
+		{"space", key("space")},
+		{"k", key("k")},
+		{"play key", media.Play},
+		{"play/pause key", media.TogglePlayPause},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := nothingLoadedOnSpotGo()
+			h := newHarnessWith(t, api, 120, 40)
+			h.confirmStarts()
+			published := h.recordNowPlaying()
+
+			h.send(tt.press)
+
+			// Spotify refuses the resume, so it plays the song that played
+			// last, from its playlist, on the device Spotify plays on.
+			h.wantResume(0, "")
+			plays := api.playRequests()
+			want := map[string]any{"context_uri": "spotify:playlist:p0", "offset": map[string]any{"uri": albumTrackURI("Back in Black")}}
+			if len(plays) != 2 || plays[1].deviceID != "" || !reflect.DeepEqual(plays[1].body, want) {
+				t.Fatalf("plays = %+v, want a resume and then %v on the device Spotify plays on", plays, want)
+			}
+			wantInfo(t, published, backInBlack)
+			h.wantView("⏸ Back in Black")
+			h.dontWantView("Fail")
+		})
+	}
+}
+
+func TestResumeWithNothingLoadedNorPlayedFails(t *testing.T) {
+	api := nothingLoadedOnSpotGo()
+	api.recent, api.lastSong = nil, ""
+	h := newHarnessWith(t, api, 120, 40)
+
+	h.send(key("space"))
+
+	h.wantResume(0, "")
+	h.wantPlays(1)
+	h.wantView("Fail to play/pause: Spotify has nothing to resume, and no song you played lately to play instead")
 }
 
 func TestPressRightAfterAToggleUsesTheKnownState(t *testing.T) {

@@ -59,6 +59,10 @@ type (
 		playerFailsAfter int
 		changeStatus     int
 		requests         []string
+		// recent is the song recently played lists, as JSON. A play on
+		// device with nothing loaded plays it, as Spotify refuses to
+		// resume there ("Restriction violated").
+		recent string
 
 		stale     string
 		staleLeft int
@@ -263,12 +267,34 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		f.device, f.playing = device, f.playing || move.Play
 		return playbackResponse(r, http.StatusNoContent, ""), nil
 
+	case r.Method == http.MethodGet && path == "me/player/recently-played":
+		return playbackResponse(r, http.StatusOK, `{"items":[`+f.recent+`]}`), nil
+
 	case r.Method == http.MethodPut && (path == "me/player/play" || path == "me/player/pause"):
 		if f.launched && device == "spot-go" && !f.listed() {
 			return playbackError(r, http.StatusNotFound, "Device not found"), nil
 		}
-		if f.changeStatus != 0 {
+		var play struct {
+			Context string   `json:"context_uri"`
+			URIs    []string `json:"uris"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&play)
+		}
+		switch {
+		case f.changeStatus != 0 && path == "me/player/play":
+			return playbackError(r, f.changeStatus, "Player command failed: Premium required"), nil
+		case f.changeStatus != 0:
 			return playbackError(r, f.changeStatus, "Player command failed: Restriction violated"), nil
+		case play.Context != "":
+			f.requests[len(f.requests)-1] += " " + play.Context
+			f.loaded = true
+		case len(play.URIs) > 0:
+			f.requests[len(f.requests)-1] += " " + strings.Join(play.URIs, ",")
+			f.loaded = true
+		case path == "me/player/play" && f.device != "" && !f.loaded && (device == "" || device == f.device):
+			// The device Spotify plays on has nothing to resume.
+			return playbackError(r, http.StatusForbidden, "Player command failed: Restriction violated"), nil
 		}
 		f.stale, f.staleLeft = f.body(), f.lag
 		f.playing = path == "me/player/play"
@@ -280,6 +306,10 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	return playbackError(r, http.StatusNotFound, "unexpected "+request), nil
 }
+
+// recentSong is the song recently played lists, as JSON: the one Spotify
+// plays once loaded, from a playlist.
+const recentSong = `{"played_at":"2026-12-08T03:38:38.784Z","track":{"uri":"spotify:track:t","album":{"uri":"spotify:album:a"}},"context":{"type":"playlist","uri":"spotify:playlist:p"}}`
 
 // playingSong is the song Spotify plays, once loaded, as JSON.
 const playingSong = `{"type":"track","uri":"spotify:track:t","name":"Paranoid","duration_ms":168000,"artists":[{"name":"Black Sabbath"}],"album":{"name":"Paranoid","images":[]}}`
@@ -571,6 +601,18 @@ func TestPlaybackElsewhereGoesThroughTheWebAPI(t *testing.T) {
 			"Soloist that doesn't answer", &fakeSoloist{err: errors.New("Spotify Soloist is not running with --ws")},
 			"pause", &fakeWebAPI{device: "spot-go", playing: true, loaded: true}, []string{"PUT me/player/pause?device_id=spot-go"},
 		},
+		{
+			"play on spot-go with nothing loaded", ownState(true, soloist.Idle),
+			"play", &fakeWebAPI{device: "spot-go", recent: recentSong}, []string{"PUT me/player/play", "PUT me/player/play spotify:playlist:p"},
+		},
+		{
+			"toggle on spot-go with nothing loaded", ownState(true, soloist.Idle),
+			"toggle", &fakeWebAPI{device: "spot-go", recent: recentSong}, []string{"PUT me/player/play", "PUT me/player/play spotify:playlist:p"},
+		},
+		{
+			"play on a phone with nothing loaded", notRunning(),
+			"play", &fakeWebAPI{device: "phone", recent: recentSong}, []string{"PUT me/player/play", "PUT me/player/play spotify:playlist:p"},
+		},
 		{"play on no device with spot-go", ownState(false, soloist.Idle), "play", &fakeWebAPI{}, []string{"PUT me/player/play?device_id=spot-go"}},
 		{"toggle on no device with spot-go", ownState(false, soloist.Idle), "toggle", &fakeWebAPI{}, []string{"PUT me/player/play?device_id=spot-go"}},
 		{
@@ -620,8 +662,12 @@ func TestPlaybackFails(t *testing.T) {
 			"toggle", "fail to pause: Player command failed: Restriction violated",
 		},
 		{
+			"play on spot-go with nothing loaded nor played", ownState(true, soloist.Idle), &fakeWebAPI{device: "spot-go"},
+			"play", "fail to play: " + spotify.ErrNothingToResume.Error(),
+		},
+		{
 			"Spotify fails to play", notRunning(), &fakeWebAPI{device: "phone", loaded: true, changeStatus: http.StatusForbidden},
-			"play -v", "fail to play: Player command failed: Restriction violated",
+			"play -v", "fail to play: Player command failed: Premium required",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -741,7 +787,7 @@ func TestPlaybackOnNoDeviceFailsToStartSoloist(t *testing.T) {
 		},
 		{
 			"Spotify that fails to play", fakeStarter{}, &fakeWebAPI{changeStatus: http.StatusForbidden},
-			"fail to play: Player command failed: Restriction violated", []string{"stop"},
+			"fail to play: Player command failed: Premium required", []string{"stop"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
