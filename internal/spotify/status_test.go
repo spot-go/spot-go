@@ -130,6 +130,16 @@ func TestStatusQueue(t *testing.T) {
 			},
 			false,
 		},
+		{
+			"items without their type",
+			http.StatusOK,
+			`{"currently_playing":null,"queue":[{"uri":"spotify:track:t","name":"Song"},{"uri":"spotify:episode:e","name":"E","show":{"name":"The Daily"}}]}`,
+			StatusQueue{Items: []StatusItem{
+				{Kind: KindTrack, URI: "spotify:track:t", Name: "Song", Artists: []string{}},
+				{Kind: KindEpisode, URI: "spotify:episode:e", Name: "E", Artists: []string{}, Show: "The Daily"},
+			}},
+			false,
+		},
 		{"nothing plays", http.StatusOK, `{"currently_playing":null,"queue":[]}`, StatusQueue{}, false},
 		{"no content", http.StatusNoContent, ``, StatusQueue{}, false},
 		{"error", http.StatusUnauthorized, `{"error":{"status":401,"message":"The access token expired"}}`, StatusQueue{}, true},

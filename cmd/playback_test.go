@@ -81,8 +81,10 @@ type (
 		others         []string
 		transferStatus int
 		// next is what plays next, as GET /me/player/queue answers: songs
-		// as JSON, after what plays now.
-		next []string
+		// as JSON, after what plays now. queueStatus is the HTTP status of
+		// the error Spotify answers it, when not 0.
+		next        []string
+		queueStatus int
 
 		// unbounded has the requests whose context had no deadline: the
 		// commands give each step a timeout, as nothing else ends a request
@@ -221,6 +223,9 @@ func (f *fakeWebAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		return playbackResponse(r, http.StatusOK, body), nil
 
 	case r.Method == http.MethodGet && path == "me/player/queue":
+		if f.queueStatus != 0 {
+			return playbackError(r, f.queueStatus, http.StatusText(f.queueStatus)), nil
+		}
 		playing := "null"
 		if f.device != "" && f.loaded {
 			playing = playingSong

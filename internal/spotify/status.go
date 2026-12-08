@@ -129,9 +129,19 @@ func (c Client) StatusQueue(ctx context.Context) (StatusQueue, error) {
 		queue.Playing = p.URI
 	}
 	for _, i := range resp.Queue {
-		if i != nil && i.URI != "" {
-			queue.Items = append(queue.Items, i.statusItem())
+		if i == nil || i.URI == "" {
+			continue
 		}
+		item := i.statusItem()
+		if item.Kind == "" {
+			// Unlike what plays, the queue has no currently_playing_type
+			// to go by.
+			item.Kind = KindTrack
+			if i.Show != nil {
+				item.Kind = KindEpisode
+			}
+		}
+		queue.Items = append(queue.Items, item)
 	}
 	return queue, nil
 }

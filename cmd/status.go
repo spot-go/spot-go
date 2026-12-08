@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -89,6 +91,8 @@ var (
 	statusAsJSON bool
 	statusQueue  bool
 
+	errAskNext = errors.New("fail to ask Spotify what plays next")
+
 	// queueAgainAfter is how long status waits to ask Spotify again what
 	// plays, and what plays next, when its answers don't agree on what
 	// plays now.
@@ -121,15 +125,17 @@ while spot-go runs too.`,
 				ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 				defer cancel()
 				status, queue, err := readStatus(ctx, client, statusQueue)
-				if err != nil {
+				// Without what plays next, it still shows what plays, but
+				// as JSON, which has all or nothing.
+				if err != nil && (statusAsJSON || !errors.Is(err, errAskNext)) {
 					return err
 				}
 				if statusAsJSON {
 					return writeStatusJSON(cmd.OutOrStdout(), status, queue)
 				}
 				w := colorWriter(cmd.OutOrStdout(), os.Environ())
-				if err := writeStatus(w, status); err != nil || !statusQueue {
-					return err
+				if werr := writeStatus(w, status); werr != nil || err != nil || !statusQueue {
+					return cmp.Or(werr, err)
 				}
 				return writeQueue(w, queue, terminalWidth(cmd.OutOrStdout()))
 			})
@@ -159,13 +165,15 @@ func init() {
 
 // readStatus asks Spotify what plays, and, with queue, what plays next: at
 // most queueLength items, and none, but not nil, when nothing does. Without
-// queue, the queue is nil.
+// queue, the queue is nil. When only the ask what plays next fails, it
+// returns what plays, and an error that is errAskNext.
 //
 // It asks for both at once. Spotify may still answer one from before a song
 // changed and the other from after, and the queue would then start with what
 // plays now, or miss what plays next: when the queue doesn't play what the
 // status does, it asks for both again, once, a moment later, and keeps the
-// first answers when it can't.
+// first answers when it can't. When they still don't agree, and the queue
+// starts with what plays now, it leaves that out of the queue.
 func readStatus(ctx context.Context, client *spotify.Client, queue bool) (spotify.Status, []spotify.StatusItem, error) {
 	if !queue {
 		status, err := client.Status(ctx)
@@ -183,6 +191,9 @@ func readStatus(ctx context.Context, client *spotify.Client, queue bool) (spotif
 		if againStatus, againNext, err := readStatusAndQueue(ctx, client); err == nil {
 			status, next = againStatus, againNext
 		}
+	}
+	if !agree(status, next) && len(next.Items) > 0 && next.Items[0].URI == status.Item.URI {
+		next.Items = next.Items[1:]
 	}
 	items := next.Items[:min(len(next.Items), queueLength)]
 	if items == nil {
@@ -214,7 +225,7 @@ func readStatusAndQueue(ctx context.Context, client *spotify.Client) (spotify.St
 	}
 	a := <-answered
 	if a.err != nil {
-		return status, a.queue, fmt.Errorf("fail to ask Spotify what plays next: %w", a.err)
+		return status, a.queue, fmt.Errorf("%w: %w", errAskNext, a.err)
 	}
 	return status, a.queue, nil
 }

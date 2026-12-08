@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -460,6 +461,9 @@ func (f *fakeQueueAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 				n++
 			}
 		}
+		if len(answers) == 0 {
+			return strconv.Itoa(http.StatusNotFound)
+		}
 		return answers[min(n, len(answers))-1]
 	}
 	var player, queue string
@@ -479,7 +483,8 @@ func (f *fakeQueueAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		select {
 		case <-f.together:
 		case <-time.After(5 * time.Second):
-			return playbackError(r, http.StatusGatewayTimeout, "asked what plays next only once Spotify answered what plays"), nil
+			// Not a status the client asks again for.
+			return playbackError(r, http.StatusConflict, "asked what plays next only once Spotify answered what plays"), nil
 		}
 		fallthrough
 	case path == "me/player":
@@ -513,24 +518,29 @@ func TestReadStatus(t *testing.T) {
 		players, queues []string
 		next            int
 		queue           bool
-		// want is the song status shows, wantNext how many play next, and
-		// wantAsks how many times it asks what plays.
+		// want is the song status shows, and wantNext how many play next,
+		// from n<wantFrom>. wantAsks is how many times it asks what plays.
 		want      string
 		wantNext  int
+		wantFrom  int
 		wantAsks  int
 		wantErr   string
 		wantQueue bool
 	}{
-		{"without --queue", []string{"spotify:track:a"}, nil, 3, false, "spotify:track:a", 0, 1, "", false},
-		{"queue", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 3, true, "spotify:track:a", 3, 1, "", true},
-		{"nothing next", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 0, true, "spotify:track:a", 0, 1, "", true},
-		{"20 at most", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 25, true, "spotify:track:a", 20, 1, "", true},
+		{"without --queue", []string{"spotify:track:a"}, nil, 3, false, "spotify:track:a", 0, 1, 1, "", false},
+		{"queue", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 3, true, "spotify:track:a", 3, 1, 1, "", true},
+		{"nothing next", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 0, true, "spotify:track:a", 0, 1, 1, "", true},
+		{"20 at most", []string{"spotify:track:a"}, []string{"spotify:track:a"}, 25, true, "spotify:track:a", 20, 1, 1, "", true},
 		// As when the song changed between the answers.
-		{"asks again", []string{"spotify:track:b"}, []string{"spotify:track:a", "spotify:track:b"}, 3, true, "spotify:track:b", 3, 2, "", true},
-		{"asks again once", []string{"spotify:track:b", "spotify:track:c"}, []string{"spotify:track:a", "spotify:track:b"}, 3, true, "spotify:track:c", 3, 2, "", true},
-		{"keeps the first answers", []string{"spotify:track:b", "500"}, []string{"spotify:track:a"}, 3, true, "spotify:track:b", 3, 2, "", true},
-		{"fails to ask what plays", []string{"404"}, []string{"spotify:track:a"}, 3, true, "", 0, 1, "fail to ask Spotify what plays: Not Found", false},
-		{"fails to ask what plays next", []string{"spotify:track:a"}, []string{"403"}, 3, true, "", 0, 1, "fail to ask Spotify what plays next: Forbidden", false},
+		{"asks again", []string{"spotify:track:b"}, []string{"spotify:track:a", "spotify:track:b"}, 3, true, "spotify:track:b", 3, 1, 2, "", true},
+		{"asks again once", []string{"spotify:track:b", "spotify:track:c"}, []string{"spotify:track:a", "spotify:track:b"}, 3, true, "spotify:track:c", 3, 1, 2, "", true},
+		{"keeps the first answers", []string{"spotify:track:b", "500"}, []string{"spotify:track:a"}, 3, true, "spotify:track:b", 3, 1, 2, "", true},
+		// As when the queue is from before the song changed, twice.
+		{"leaves out what plays now", []string{"spotify:track:n1"}, []string{"spotify:track:a"}, 3, true, "spotify:track:n1", 2, 2, 2, "", true},
+		// Repeating the song, Spotify plays it next too.
+		{"what plays now plays next", []string{"spotify:track:n1"}, []string{"spotify:track:n1"}, 3, true, "spotify:track:n1", 3, 1, 1, "", true},
+		{"fails to ask what plays", []string{"404"}, []string{"spotify:track:a"}, 3, true, "", 0, 1, 1, "fail to ask Spotify what plays: Not Found", false},
+		{"fails to ask what plays next", []string{"spotify:track:a"}, []string{"403"}, 3, true, "spotify:track:a", 0, 1, 1, "fail to ask Spotify what plays next: Forbidden", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -548,9 +558,14 @@ func TestReadStatus(t *testing.T) {
 				if err == nil || err.Error() != tt.wantErr {
 					t.Fatalf("readStatus() = %v, want %s", err, tt.wantErr)
 				}
-				return
+				if errors.Is(err, errAskNext) != (tt.want != "") {
+					t.Errorf("readStatus() = %v, which is errAskNext: %t, want %t", err, errors.Is(err, errAskNext), tt.want != "")
+				}
 			case err != nil:
 				t.Fatal(err)
+			}
+			if tt.want == "" {
+				return
 			}
 			if status.Item == nil || string(status.Item.URI) != tt.want {
 				t.Errorf("readStatus() shows %+v, want %s", status.Item, tt.want)
@@ -559,7 +574,7 @@ func TestReadStatus(t *testing.T) {
 				t.Errorf("readStatus() shows %d next (nil: %t), want %d (nil: %t)", len(next), next == nil, tt.wantNext, !tt.wantQueue)
 			}
 			for i, item := range next {
-				if want := fmt.Sprintf("spotify:track:n%d", i+1); string(item.URI) != want {
+				if want := fmt.Sprintf("spotify:track:n%d", tt.wantFrom+i); string(item.URI) != want {
 					t.Errorf("next %d is %s, want %s", i+1, item.URI, want)
 				}
 			}
@@ -655,6 +670,22 @@ Queue
 				t.Errorf("spot-go %s logged in %d times, did %v to Soloist and sent %v, want only a login", strings.Join(tt.args, " "), h.logins, h.own.calls, tt.api.sent())
 			}
 		})
+	}
+
+	// Without what plays next, it shows what plays, but as JSON, and fails.
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status", "--queue"}, "Playing   Paranoid\n"},
+		{[]string{"status", "--queue", "--json"}, ""},
+	} {
+		api := &fakeWebAPI{device: "phone", playing: true, loaded: true, queueStatus: http.StatusForbidden}
+		fakePlayback(t, ownState(true, soloist.Playing), api)
+		out, _, err := executeSplit(t, tt.args...)
+		if err == nil || err.Error() != "fail to ask Spotify what plays next: Forbidden" || !strings.HasPrefix(out, tt.want) || tt.want == "" && out != "" || strings.Contains(out, "Queue") {
+			t.Errorf("spot-go %s = %v, wrote\n%s\nwant it to fail, and to start with %q", strings.Join(tt.args, " "), err, out, tt.want)
+		}
 	}
 
 	// Without --queue, it doesn't ask what plays next.
