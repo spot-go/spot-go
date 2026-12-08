@@ -33,6 +33,8 @@ type fakePlayer struct {
 	// lag is how many asks of what plays Spotify answers with nothing after
 	// a play, before it reports it.
 	lag int
+	// ad makes Spotify report an ad, with no item.
+	ad bool
 	// requests are the requests, as "GET recently-played?limit=1" or "PUT
 	// play device=d {...}", and asks the asks of what plays.
 	requests []string
@@ -60,6 +62,9 @@ func (f *fakePlayer) roundTrip(r *http.Request) *http.Response {
 
 	case r.Method == http.MethodGet && path == "me/player":
 		f.asks++
+		if f.ad {
+			return jsonResponse(r, http.StatusOK, `{"is_playing":false,"device":{"id":"d"},"currently_playing_type":"ad","item":null}`)
+		}
 		if !f.playing || f.lag > 0 {
 			if f.playing {
 				f.lag--
@@ -193,6 +198,10 @@ func TestResumePlaybackFails(t *testing.T) {
 			// As a resume of what started playing elsewhere a moment
 			// before.
 			"with something loaded", fakePlayer{resumeStatus: http.StatusForbidden, resumeMessage: "Player command failed: Restriction violated", playing: true},
+			"Player command failed: Restriction violated", false,
+		},
+		{
+			"on an ad", fakePlayer{resumeStatus: http.StatusForbidden, resumeMessage: "Player command failed: Restriction violated", ad: true},
 			"Player command failed: Restriction violated", false,
 		},
 		{"with nothing played lately", fakePlayer{}, ErrNothingToResume.Error(), true},

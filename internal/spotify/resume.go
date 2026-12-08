@@ -52,12 +52,20 @@ func (c Client) ResumePlayback(ctx context.Context, deviceID spotify.ID) error {
 	if !refused(err) {
 		return err
 	}
-	// Spotify refuses so a resume of what plays already, too, as one that
-	// started elsewhere a moment before: what is loaded stays.
-	if state, stateErr := c.Playback(ctx); stateErr != nil || state.Item != "" {
+	if loaded, stateErr := c.loaded(ctx); stateErr != nil || loaded {
 		return err
 	}
 	return c.playLast(ctx, deviceID)
+}
+
+// loaded reports whether Spotify reports something loaded where it plays:
+// a song or an episode, or an ad, which it reports with no item. Spotify
+// refuses a resume of what plays already, as one that started elsewhere a
+// moment before, as it does one where nothing is loaded; what is loaded
+// then stays.
+func (c Client) loaded(ctx context.Context) (bool, error) {
+	resp, err := c.player(ctx)
+	return resp.Item != nil || resp.CurrentlyPlayingType == "ad", err
 }
 
 // refused reports whether err is Spotify refusing a command, as a 403
