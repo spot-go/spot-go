@@ -16,7 +16,7 @@ Always use [mise](https://mise.jdx.dev) to run Go. The Go version is pinned in `
 
 ## Documentation
 
-The README and the documentation site, in `docs/` (Hugo with the Hextra theme, published on GitHub Pages by `.github/workflows/docs.yml`), both document spot-go. When a change alters what one of them says, such as a key, a command, a flag or how to install spot-go, update both in the same change. The site's pages are in `docs/content/docs`, one per subject, in the order of their `weight`.
+The README and the documentation site, in `docs/` (Hugo with the Hextra theme, published on GitHub Pages by `.github/workflows/docs.yml`), both document spot-go. When a change alters what one of them says, such as a key, a command, a flag or how to install spot-go, update both in the same change. The site's pages are in `docs/content/docs`, one per subject, in the order of their `weight`. The README starts with a Contents list of its `##` and `###` sections: add, rename or remove a section there too.
 
 - Build the site with `hugo build` in `docs/`, or preview it with `hugo server`. Hugo fetches the theme with Go: `hugo mod get -u github.com/imfing/hextra` updates it.
 - Link from one page to another with its path from the site's root, such as `[Devices](/docs/player/devices)`: Hextra turns it into the address on Pages.

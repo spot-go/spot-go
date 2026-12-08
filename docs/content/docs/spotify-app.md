@@ -2,6 +2,7 @@
 title: Your own Spotify app
 linkTitle: Spotify app
 weight: 4
+next: /docs/player
 ---
 
 spot-go uses the Spotify Web API through a Spotify app, which Spotify knows by its Client ID. Spotify keeps an app in development mode, where only its owner and the few accounts on its user list can use it, unless the app belongs to an organization with at least 250,000 monthly active users. So spot-go's own app can't take every account. To use spot-go with any account, create your own Spotify app. It's free and takes a few minutes.

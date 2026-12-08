@@ -18,3 +18,17 @@
 .dark a.hx\:bg-primary-600 {
   color: #000;
 }
+
+/* The line about memory in the home page's subtitle, apart from the lines
+   above it, and its link to the CPU and memory page, which Hextra leaves
+   unstyled. */
+.spot-go-hero-memory {
+  display: block;
+  margin-top: 1rem;
+}
+
+.spot-go-hero-link {
+  color: hsl(var(--primary-hue) var(--primary-saturation) var(--primary-lightness));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

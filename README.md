@@ -4,9 +4,43 @@
   <img src="assets/logo.png" alt="spot-go logo: a Go Gopher wearing headphones with a green treble clef" width="200">
 </p>
 
-A Spotify terminal UI.
+A Spotify terminal UI that uses up to 74% less memory than the Spotify app, and 95% less once you quit it and keep the music playing in the background. See [CPU and memory](#cpu-and-memory).
 
-The documentation is at [spot-go.github.io/spot-go](https://spot-go.github.io/spot-go/).
+## Contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+  - [Homebrew](#homebrew)
+  - [Arch Linux](#arch-linux)
+  - [Debian, Ubuntu, Fedora, Alpine](#debian-ubuntu-fedora-alpine)
+  - [Nix](#nix)
+  - [Install script](#install-script)
+  - [go install](#go-install)
+- [Running](#running)
+- [Commands](#commands)
+  - [status](#status)
+  - [play, pause and toggle](#play-pause-and-toggle)
+  - [devices (list and move)](#devices-list-and-move)
+  - [Shell completion](#shell-completion)
+  - [Sharing the login](#sharing-the-login)
+- [Keys](#keys)
+- [Liked Songs](#liked-songs)
+- [Player](#player)
+- [Devices](#devices)
+- [Quitting](#quitting)
+  - [Media keys after quitting](#media-keys-after-quitting)
+- [Queue](#queue)
+- [Search](#search)
+- [Playlist order](#playlist-order)
+- [Podcasts](#podcasts)
+- [Artists](#artists)
+- [Albums](#albums)
+- [CPU and memory](#cpu-and-memory)
+  - [How it was measured](#how-it-was-measured)
+- [Debugging](#debugging)
+- [Spotify app settings](#spotify-app-settings)
+- [Releasing](#releasing)
+- [License](#license)
 
 ## Requirements
 
@@ -350,12 +384,12 @@ Soloist writes what it does to `soloist.log` next to its binary, in spot-go's co
 
 ### Media keys after quitting
 
-Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` or `spot-go devices` started it, spot-go runs again in the background, with no window, as `spot-go background`, and keeps doing that:
+Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` or `spot-go devices` started it, spot-go starts itself again in the background, with no window, and keeps doing that:
 
 - Now Playing on macOS, and the MPRIS player on Linux, show what Spotify plays, on any device, as while spot-go runs. spot-go checks it every 5 seconds while it plays, and every 15 seconds while it is paused, or less often while it can't reach Spotify.
 - The play/pause, next and previous keys, and the Now Playing controls, control Spotify on the device it plays on, as while spot-go runs. When Spotify has no active device, as a while after a pause, play resumes on Soloist, and when the device has nothing to resume, play plays the song you played last, as `space` does.
 
-spot-go in the background ends when the Soloist left playing stops, and when spot-go opens the player again, which takes over the keys. The [commands](#commands), such as `spot-go status`, leave it running. It also ends when Spotify no longer takes spot-go's login, and on Linux when the D-Bus session bus goes away, as when you log out. With no session bus, as over SSH, or on macOS when spot-go was built without cgo, there are no media keys to take, so it ends right away. To end it yourself, run `pkill -f 'spot-go background'`, or, on macOS, quit the `spot-go` process in Activity Monitor while spot-go itself isn't open.
+spot-go in the background ends when the Soloist left playing stops, and when spot-go opens the player again, which takes over the keys. The [commands](#commands), such as `spot-go status`, leave it running. It also ends when Spotify no longer takes spot-go's login, and on Linux when the D-Bus session bus goes away, as when you log out. With no session bus, as over SSH, or on macOS when spot-go was built without cgo, there are no media keys to take, so it ends right away. You never start it: spot-go does, and `ps` shows it as `spot-go background`. To end it yourself, run `pkill -f 'spot-go background'`, or, on macOS, quit the `spot-go` process in Activity Monitor while spot-go itself isn't open.
 
 It writes the errors it hits, such as a key Spotify refused, to `background.log`, next to `soloist.log`. spot-go empties the file each time it starts in the background. When spot-go runs with `go run .`, spot-go in the background runs from a copy of it, in the `background` folder next to that file: go run removes the program it builds once spot-go quits, and macOS no longer shows in Now Playing, nor sends the media keys to, a program whose file is gone. spot-go makes the copy again each time it starts in the background that way, and removes it the next time it starts in the background from a program go run didn't build, such as one built with `go build`.
 
@@ -420,6 +454,35 @@ The Albums tab lists the albums you saved and the songs of the selected album. `
 `s` switches the albums between Recents, Recently added, Alphabetical and Creator. Recently added is the order you saved the albums in, and Creator sorts them by artist. Recents also counts the albums you play in spot-go, from the Albums or the Artists tab, and the albums Spotify played on any device: in the last 50 songs, read when the tab opens, and while spot-go is open.
 
 spot-go saves the artist and album orders and history in `library.json` too.
+
+## CPU and memory
+
+How much CPU and memory spot-go uses, next to the Spotify app and [Spotifast](https://spotifast.rocks), a native Spotify client that can play through Soloist too, measured on December 8, 2026 (see [How it was measured](#how-it-was-measured)). Playing music, with the windows behind other windows, spot-go uses 63% less memory than the Spotify app while spot-go is open, and 95% less once you quit spot-go and the music keeps playing in the background. With the windows maximized in front, spot-go uses 74% less memory than the Spotify app while playing, and 68% less while idle. CPU is in percent of one core, and memory is as Activity Monitor shows it. Each line adds up the processes of the app: Spotify with its helpers, and Spotifast and spot-go with Soloist. Idle is with the app open and nothing playing.
+
+With the window of each app behind other windows:
+
+| | Idle CPU | Idle memory | Playing CPU | Playing memory |
+| --- | ---: | ---: | ---: | ---: |
+| Spotify | 0.6% | 875 MB | 3.6% | 874 MB |
+| Spotifast and Soloist | 3.9% | 284 MB | 6.7% | 323 MB |
+| spot-go and Soloist | 2.9% | 235 MB | 5.1% | 322 MB |
+| spot-go closed: Soloist and spot-go in the background | — | — | 1.8% | 44 MB |
+
+With the window of each app maximized in front:
+
+| | Idle CPU | Idle memory | Playing CPU | Playing memory |
+| --- | ---: | ---: | ---: | ---: |
+| Spotify | 0.8% | 940 MB | 41% | 1,103 MB |
+| Spotifast and Soloist | 2.7% | 270 MB | 9.0% | 372 MB |
+| spot-go and Soloist | 2.8% | 301 MB | 5.8% | 292 MB |
+
+- Behind other windows, while it plays, Spotify uses the least CPU, but 2.7 times the memory of Spotifast or spot-go.
+- In front, while it plays, Spotify uses 41% of a core, almost all of it in the processes that draw its window: 19% in its GPU process and 20% in its renderer. spot-go uses 5.8%.
+- Once you quit spot-go and keep the music playing (see [Quitting](#quitting)), only Soloist and [spot-go in the background](#media-keys-after-quitting) run, and they use 1.8% of a core and 44 MB. Closed, spot-go was only measured while playing.
+
+### How it was measured
+
+On a MacBook Pro with an Apple M3 Pro and 18 GB of memory, on macOS 27.0.1, with Spotify 1.3.12, Spotifast 0.17.3, and spot-go 0.7.1 with Soloist 1.4.0.3. spot-go's numbers leave out the terminal it runs in. The three apps were open at the same time, and played music from the same Spotify account one at a time. CPU and memory were sampled every 2 seconds for 3 minutes. Behind other windows, each number is the average of two runs, the second one in the opposite order; in front, each is one run. The numbers change with the computer, the screen, the music and the versions.
 
 ## Debugging
 

@@ -25,12 +25,12 @@ Soloist writes what it does to `soloist.log` next to its binary, in spot-go's co
 
 ## Media keys after quitting
 
-Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` or `spot-go devices` started it, spot-go runs again in the background, with no window, as `spot-go background`, and keeps doing that:
+Soloist plays the music, but it is spot-go that shows it in Now Playing and takes the media keys. So while Soloist plays with spot-go closed, as after you quit and keep it playing, or after `spot-go play` or `spot-go devices` started it, spot-go starts itself again in the background, with no window, and keeps doing that:
 
 - Now Playing on macOS, and the MPRIS player on Linux, show what Spotify plays, on any device, as while spot-go runs. spot-go checks it every 5 seconds while it plays, and every 15 seconds while it is paused, or less often while it can't reach Spotify.
 - The play/pause, next and previous keys, and the Now Playing controls, control Spotify on the device it plays on, as while spot-go runs. When Spotify has no active device, as a while after a pause, play resumes on Soloist, and when the device has nothing to resume, play plays the song you played last, as `space` does.
 
-spot-go in the background ends when the Soloist left playing stops, and when spot-go opens the player again, which takes over the keys. The [commands](/docs/commands), such as `spot-go status`, leave it running. It also ends when Spotify no longer takes spot-go's login, and on Linux when the D-Bus session bus goes away, as when you log out. With no session bus, as over SSH, or on macOS when spot-go was built without cgo, there are no media keys to take, so it ends right away.
+spot-go in the background ends when the Soloist left playing stops, and when spot-go opens the player again, which takes over the keys. The [commands](/docs/commands), such as `spot-go status`, leave it running. It also ends when Spotify no longer takes spot-go's login, and on Linux when the D-Bus session bus goes away, as when you log out. With no session bus, as over SSH, or on macOS when spot-go was built without cgo, there are no media keys to take, so it ends right away. You never start it: spot-go does, and `ps` shows it as `spot-go background`.
 
 To end it yourself, run:
 
