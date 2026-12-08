@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/spot-go/spot-go/internal/config"
+	spotifyauth "github.com/zmb3/spotify/v2/auth"
 
 	"golang.org/x/oauth2"
 )
@@ -511,6 +513,28 @@ func TestLoginWithoutTheBuiltInApp(t *testing.T) {
 
 	if resp := Login(context.Background()); !errors.Is(resp.Err, ErrNeedsAuth) {
 		t.Fatalf("Login() = %+v for a login of a build's own app, in a build without one, want ErrNeedsAuth", resp)
+	}
+}
+
+func TestLoginAsksForCollaborativePlaylists(t *testing.T) {
+	u, err := url.Parse(NewAuthorization(ownClientID).URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := strings.Fields(u.Query().Get("scope"))
+	if !slices.Contains(asked, spotifyauth.ScopePlaylistReadCollaborative) {
+		t.Fatalf("the login asks for %v, want %s too, or Spotify leaves the collaborative playlists out", asked, spotifyauth.ScopePlaylistReadCollaborative)
+	}
+
+	// A login saved by a version of spot-go that didn't ask for it.
+	older := slices.DeleteFunc(slices.Clone(scopes), func(s string) bool {
+		return s == spotifyauth.ScopePlaylistReadCollaborative
+	})
+	token := &oauth2.Token{AccessToken: "valid", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}
+	withSettings(t, &config.Settings{Auth: &config.Auth{Token: token, Scopes: older, ClientID: ownClientID}})
+
+	if resp := Login(context.Background()); !errors.Is(resp.Err, ErrNeedsAuth) {
+		t.Fatalf("Login() = %+v for a login without %s, want ErrNeedsAuth", resp, spotifyauth.ScopePlaylistReadCollaborative)
 	}
 }
 

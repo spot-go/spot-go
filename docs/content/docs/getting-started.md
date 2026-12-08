@@ -58,4 +58,4 @@ spot-go also starts Soloist with its local WebSocket API on `127.0.0.1`, on a po
 
 ## Logging in again after an update
 
-Some versions of spot-go need Spotify permissions that older ones didn't ask for, such as to read the songs you played, the podcasts and artists you follow, or to like songs. After such an update, spot-go asks you to log in again.
+Some versions of spot-go need Spotify permissions that older ones didn't ask for, such as to read the songs you played, the podcasts and artists you follow and your collaborative playlists, or to like songs. After such an update, spot-go asks you to log in again.
