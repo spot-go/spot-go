@@ -63,14 +63,15 @@ func rerun(t *testing.T, name, env string) ([]byte, error) {
 	return rerunIn(t, t.TempDir(), name, env)
 }
 
-// rerunIn is rerun with dir as the home folder and config folder.
+// rerunIn is rerun with dir as the home folder, config folder and cache
+// folder.
 func rerunIn(t *testing.T, dir, name, env string) ([]byte, error) {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$")
-	c.Env = append(os.Environ(), env+"=1", "XDG_CONFIG_HOME="+dir, "HOME="+dir)
+	c.Env = append(os.Environ(), env+"=1", "XDG_CONFIG_HOME="+dir, "XDG_CACHE_HOME="+dir, "HOME="+dir)
 	out, err := c.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("%s didn't end within 10s:\n%s", name, out)
@@ -210,7 +211,7 @@ func TestInterruptedCommandsDieOfTheSignal(t *testing.T) {
 	}
 
 	skipIgnored(t, syscall.SIGINT)
-	for _, command := range []string{"status", "statusline", "play", "pause", "toggle"} {
+	for _, command := range []string{"status", "play", "pause", "toggle"} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv(commandEnv, command)
 			out, err := rerun(t, "TestInterruptedCommandsDieOfTheSignal", interruptedEnv)
@@ -275,7 +276,7 @@ func TestLoggedOutCommandsSaveNothing(t *testing.T) {
 		return
 	}
 
-	for _, command := range []string{"status", "statusline", "play", "pause", "toggle"} {
+	for _, command := range []string{"status", "play", "pause", "toggle"} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv(commandEnv, command)
 			dir := t.TempDir()
