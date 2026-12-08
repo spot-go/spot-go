@@ -8,7 +8,7 @@ The Playlists tab lists your playlists on the left and the songs of the selected
 
 ![The Playlists tab, with Liked Songs selected and the song playing marked as liked](/images/liked.png)
 
-The list has the playlists you made or follow, collaborative playlists included, yours and other people's. Listing collaborative playlists needs a Spotify permission that older versions of spot-go didn't ask for, so after updating spot-go asks you to log in again.
+The list has the playlists you made or follow, collaborative playlists included, yours and other people's. Listing collaborative playlists needs a Spotify permission that older versions of spot-go didn't ask for, so after updating spot-go asks you to log in again. The collaborative playlists that show up then don't count as added in Recents, as on the first start (see [Playlist order](#playlist-order)).
 
 Spotify may only list the songs of playlists you own or collaborate on, depending on the mode of the Spotify app. Other playlists still play with `enter`.
 

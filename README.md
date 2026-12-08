@@ -431,7 +431,7 @@ From the second start on, a playlist counts as added when it shows up in your li
 
 spot-go saves the order and this history in `library.json`, in its config folder. Reading the songs you played needs a Spotify permission that older versions of spot-go didn't ask for, so after updating spot-go asks you to log in again.
 
-The Playlists tab lists the playlists you made or follow, collaborative playlists included, yours and other people's. Listing collaborative playlists needs a Spotify permission that older versions of spot-go didn't ask for, so after updating spot-go asks you to log in again.
+The Playlists tab lists the playlists you made or follow, collaborative playlists included, yours and other people's. Listing collaborative playlists needs a Spotify permission that older versions of spot-go didn't ask for, so after updating spot-go asks you to log in again. The collaborative playlists that show up then don't count as added in Recents, as on the first start.
 
 ## Podcasts
 

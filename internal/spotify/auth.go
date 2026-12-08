@@ -123,7 +123,7 @@ var (
 		spotifyauth.ScopeUserFollowRead,
 		spotifyauth.ScopeUserLibraryModify,
 		// Without it, Spotify leaves the collaborative playlists out of
-		// the playlists of the user.
+		// the playlists of the user (see library.History.SyncedCollaborative).
 		spotifyauth.ScopePlaylistReadCollaborative,
 	}
 	// endpoint is Spotify's login. A login with PKCE has no client secret,
