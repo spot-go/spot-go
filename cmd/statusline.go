@@ -152,41 +152,64 @@ func showStatusline(cmd *cobra.Command) error {
 // background keeps the answer for the next runs when Claude Code ends this
 // one before Spotify answers, as it does once the status line changes
 // meanwhile, and only one of the runs that wait asks Spotify. When it can't
-// start that run, or that run fails without an answer, it asks Spotify
-// itself. When spot-go never logged in, it keeps nothing, and fails with
-// errLoggedOut.
+// start that run, or that run ended, and no run asks Spotify anymore, but
+// none kept an answer, it asks Spotify itself. When spot-go never logged in,
+// it keeps nothing, and fails with errLoggedOut.
 func waitStatusline(cmd *cobra.Command, kept time.Time) (statuslineAnswer, error) {
 	if saved, err := savedLogin(); err != nil {
 		return statuslineAnswer{}, err
 	} else if !saved {
 		return statuslineAnswer{}, errLoggedOut
 	}
+	deadline := time.Now().Add(statuslineWait)
 	wait, err := startStatuslineRefresh()
 	if err != nil {
-		return askStatuslineHere(cmd), nil
+		return askStatuslineHere(cmd, deadline)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- wait() }()
+	ended := make(chan struct{})
+	go func() {
+		_ = wait()
+		close(ended)
+	}()
 	tick := time.NewTicker(statuslineWaitEvery)
 	defer tick.Stop()
-	deadline := time.Now().Add(statuslineWait)
-	failed := false
+	refreshed := false
 	for {
-		if answer, ok := readStatuslineAnswer(); ok && !answer.At.Equal(kept) && answer.shown(statuslineNow()) {
+		if answer, ok := newStatuslineAnswer(kept); ok {
 			return answer, nil
 		}
-		if failed {
-			return askStatuslineHere(cmd), nil
+		if refreshed {
+			unlock, err := path.Lock(cmd.Context(), statuslineLock(), 0)
+			if !errors.Is(err, path.ErrLocked) {
+				if err == nil {
+					defer unlock()
+				}
+				if answer, ok := newStatuslineAnswer(kept); ok {
+					return answer, nil
+				}
+				return askStatuslineHere(cmd, deadline)
+			}
 		}
 		if !time.Now().Before(deadline) {
-			return statuslineAnswer{}, fmt.Errorf("fail to ask Spotify what plays: no answer within %v", statuslineWait)
+			return statuslineAnswer{}, errNoStatuslineAnswer()
 		}
 		select {
-		case err := <-ended:
-			ended, failed = nil, err != nil
+		case <-ended:
+			ended, refreshed = nil, true
 		case <-tick.C:
 		}
 	}
+}
+
+// newStatuslineAnswer reads the answer statusline kept, and reports whether
+// it is one that statusline shows, other than the one kept at kept.
+func newStatuslineAnswer(kept time.Time) (statuslineAnswer, bool) {
+	answer, ok := readStatuslineAnswer()
+	return answer, ok && !answer.At.Equal(kept) && answer.shown(statuslineNow())
+}
+
+func errNoStatuslineAnswer() error {
+	return fmt.Errorf("fail to ask Spotify what plays: no answer within %v", statuslineWait)
 }
 
 // startApart starts the program name with args, and leaves it running, in a
@@ -204,23 +227,28 @@ func startApart(name string, args ...string) (wait func() error, err error) {
 }
 
 // askStatuslineHere asks Spotify what plays, as askStatusline does, for a
-// run of statusline that can't have it asked in the background. When it
-// can't keep what plays, it says why on standard error, but still shows it.
-func askStatuslineHere(cmd *cobra.Command) statuslineAnswer {
-	answer, err := askStatusline(cmd)
+// run of statusline that can't have it asked in the background, until
+// deadline. When it can't keep what plays, it says why on standard error,
+// but still shows it.
+func askStatuslineHere(cmd *cobra.Command, deadline time.Time) (statuslineAnswer, error) {
+	timeout := time.Until(deadline)
+	if timeout <= 0 {
+		return statuslineAnswer{}, errNoStatuslineAnswer()
+	}
+	answer, err := askStatusline(cmd, timeout)
 	if err != nil && answer.Error == "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
 	}
-	return answer
+	return answer, nil
 }
 
-// askStatusline asks Spotify what plays, and keeps the answer for the next
-// runs: what plays, or why it couldn't ask, but a signal that interrupted
-// it. The error is why it didn't keep the answer.
-func askStatusline(cmd *cobra.Command) (statuslineAnswer, error) {
+// askStatusline asks Spotify what plays, for up to timeout, and keeps the
+// answer for the next runs: what plays, or why it couldn't ask, but a signal
+// that interrupted it. The error is why it didn't keep the answer.
+func askStatusline(cmd *cobra.Command, timeout time.Duration) (statuslineAnswer, error) {
 	var status spotify.Status
 	err := spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
-		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		var err error
 		status, _, err = readStatus(ctx, client, false)
@@ -243,9 +271,11 @@ func askStatusline(cmd *cobra.Command) (statuslineAnswer, error) {
 }
 
 // refreshStatusline asks Spotify what plays for the next runs of statusline,
-// in the background, unless another run asks already, or asked since the run
-// that started it found the answer old. It fails when it didn't keep an
-// answer, so the run that waits for it asks Spotify itself.
+// in the background, unless another run asks already, which holds the lock,
+// or asked since the run that started it found the answer old. When it
+// can't lock, it asks all the same, as the lock only keeps the runs from
+// asking Spotify at once. It fails when it asked, but didn't keep the
+// answer.
 func refreshStatusline(cmd *cobra.Command) error {
 	if err := os.MkdirAll(statuslineFolder, 0700); err != nil {
 		return err
@@ -254,14 +284,13 @@ func refreshStatusline(cmd *cobra.Command) error {
 	if errors.Is(err, path.ErrLocked) {
 		return nil
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		defer unlock()
 	}
-	defer unlock()
 	if answer, ok := readStatuslineAnswer(); ok && !answer.stale(statuslineNow()) {
 		return nil
 	}
-	_, err = askStatusline(cmd)
+	_, err = askStatusline(cmd, requestTimeout)
 	return err
 }
 

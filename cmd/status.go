@@ -122,18 +122,21 @@ nothing when nothing is playing. With COLUMNS set, as Claude Code sets it, it
 keeps the line 4 columns narrower, as Claude Code asks, and shortens the name
 and the artists that don't fit, with …. On a status line too narrow for 8
 columns of them, it leaves out the last 🎧, then the bar, then the time. It
-has colors, though its output isn't a terminal, but with NO_COLOR set.
+has the colors TERM allows, though its output isn't a terminal, but none with
+NO_COLOR set.
 
 A status line runs it often, so, unlike status, --line answers at once: it
 keeps what Spotify answered, and counts how far it played since. Once the
 answer is 5 seconds old, or the song ended, it shows it, and asks Spotify
-again in the background, for the next run. When it has no answer, or one
-over a minute old, it waits for the answer, up to 15 seconds, which it asks
-in the background too, so the next run finds it when Claude Code ends this
-one. When it can't tell what plays, as when spot-go isn't logged in, or
-Spotify doesn't answer, it prints nothing, says why on standard error, and
-still exits with status 0, so a status line script that runs it shows its
-other lines.
+again in the background, for the next run. When it has no answer, or one over
+a minute old, it waits for the answer, up to 15 seconds, which it asks in the
+background too, so the next run finds it when Claude Code ends this one. When
+it can't ask in the background, or the run that asked kept no answer, it asks
+Spotify itself. When it can't keep the answer, as when it can't write to its
+cache folder, it still shows what plays, but says why on standard error. When
+it can't tell what plays, as when spot-go isn't logged in, or Spotify doesn't
+answer, it prints nothing, says why on standard error, and still exits with
+status 0, so a status line script that runs it shows its other lines.
 
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,

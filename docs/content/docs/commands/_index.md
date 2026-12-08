@@ -28,7 +28,7 @@ With no command, `spot-go` opens the player. Its commands work from the shell, w
 
 ## Logging in
 
-When spot-go isn't logged in, or needs you to log in again, a command says so and fails. spot-go then logs in as it opens the player.
+When spot-go isn't logged in, or needs you to log in again, a command says so and fails. spot-go then logs in as it opens the player. `spot-go status --line` says so too, but exits with status 0, for a status line (see [Status line](/docs/commands/status-line)).
 
 ## Sharing the login
 
