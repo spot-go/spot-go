@@ -1,0 +1,4 @@
+# What Hugo builds, and its lock.
+/public/
+/resources/
+.hugo_build.lock

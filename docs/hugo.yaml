@@ -1,0 +1,81 @@
+# The spot-go documentation site, built with Hugo and the Hextra theme and
+# published on GitHub Pages by .github/workflows/docs.yml.
+baseURL: https://spot-go.github.io/spot-go/
+locale: en-US
+title: spot-go
+
+module:
+  imports:
+    - path: github.com/imfing/hextra
+
+enableRobotsTXT: true
+enableGitInfo: true
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+  highlight:
+    noClasses: false
+
+caches:
+  images:
+    dir: :cacheDir/images
+
+menu:
+  main:
+    - name: Docs
+      pageRef: /docs
+      weight: 1
+    - name: Commands
+      pageRef: /docs/commands
+      weight: 2
+    - name: Releases ↗
+      url: https://github.com/spot-go/spot-go/releases
+      weight: 3
+    - name: Search
+      weight: 4
+      params:
+        type: search
+    - name: GitHub
+      weight: 5
+      url: https://github.com/spot-go/spot-go
+      params:
+        icon: github
+
+params:
+  description: A Spotify terminal UI, with commands to control Spotify from the shell.
+
+  navbar:
+    displayTitle: true
+    displayLogo: true
+    logo:
+      path: images/logo.png
+      width: 28
+      height: 28
+
+  theme:
+    default: system
+    displayToggle: true
+
+  footer:
+    displayCopyright: true
+    displayPoweredBy: true
+
+  displayUpdatedDate: true
+  dateFormat: January 2, 2006
+
+  editURL:
+    enable: true
+    base: https://github.com/spot-go/spot-go/edit/main/docs/content
+
+  highlight:
+    copy:
+      enable: true
+      display: hover
+
+  search:
+    enable: true
+    type: flexsearch
+    flexsearch:
+      index: content
