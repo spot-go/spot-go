@@ -1,0 +1,20 @@
+/* Spotify's green, as in the player, in place of Hextra's blue. The light
+   theme uses a darker green, so links and the white text of buttons keep a
+   contrast of at least 4.5:1. */
+:root {
+  --primary-hue: 141deg;
+  --primary-saturation: 73%;
+  --primary-lightness: 30%;
+}
+
+.dark {
+  --primary-hue: 141deg;
+  --primary-saturation: 73%;
+  --primary-lightness: 42%;
+}
+
+/* On the dark theme's green, black text reads better than white, as on the
+   Spotify app's buttons. */
+.dark a.hx\:bg-primary-600 {
+  color: #000;
+}

@@ -6,6 +6,8 @@
 
 A Spotify terminal UI.
 
+The documentation is at [spot-go.github.io/spot-go](https://spot-go.github.io/spot-go/).
+
 ## Requirements
 
 - A Spotify Premium account. Spotify only lets the few accounts on the user list of spot-go's own Spotify app use it, so with another account you log in with your own Spotify app (see [Spotify app settings](#spotify-app-settings)).
@@ -178,7 +180,7 @@ Queue
 ...
 ```
 
-On a terminal, it shortens the names and the artists that don't fit its width, with `…`. When nothing plays next, it shows `Nothing plays next`. Spotify only tells what plays next: it doesn't tell which songs you added to the queue and which come from the playlist, album or podcast, and it may list the songs of a short one again to fill the 20. With `--json`, the queue is in `queue`, a list of items as `item` is, and empty when nothing plays next; without `--queue`, `queue` is left out. When Spotify doesn't say what plays next, `--queue` still shows what plays, but with `--json`, and then fails.
+On a terminal, it shortens the names and the artists that don't fit its width, with `…`. When nothing plays next, it shows `Nothing plays next`. Spotify only tells what plays next: it doesn't tell which songs you added to the queue and which come from the playlist, album or podcast, and it may list the songs of a short one again to fill the 20. With `--json`, the queue is in `queue`, a list of items as `item` is, and empty when nothing plays next; without `--queue`, `queue` is left out. When Spotify doesn't say what plays next, `--queue` still shows what plays, and then fails. With `--json`, it only fails, as its JSON has all of it or nothing.
 
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
 
