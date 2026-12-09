@@ -147,7 +147,7 @@ while spot-go runs too.`,
   spot-go status --line
 
   # The status line of Claude Code, in ~/.claude/settings.json
-  "statusLine": {"type": "command", "command": "spot-go status --line", "refreshInterval": 1}`,
+  "statusLine": {"type": "command", "command": "spot-go status --line", "refreshInterval": 5}`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		SilenceUsage:      true,
