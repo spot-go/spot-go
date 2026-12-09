@@ -20,6 +20,8 @@ An episode shows its podcast in place of the artist and album, and an ad shows `
 
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
 
+`spot-go status --line` shows it on one line, for the status line of Claude Code, and exits with status 0 even when it can't tell what plays (see [Status line](/docs/commands/status-line)).
+
 ## JSON
 
 `spot-go status --json` prints it as JSON, for scripts and status bars. The values follow the Spotify Web API: `repeat` is `off`, `context` or `track`, `currently_playing_type` is `track`, `episode`, `ad` or `unknown`, and times are in milliseconds. When Spotify plays on no device, both are empty, and `device`, `context` and `item` are `null`, as they are whenever Spotify doesn't say:

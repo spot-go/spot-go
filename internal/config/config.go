@@ -37,7 +37,10 @@ const (
 )
 
 var (
-	Path        = configdir.LocalConfig(appName)
+	Path = configdir.LocalConfig(appName)
+	// CachePath has what spot-go keeps to answer faster, which it can find
+	// out again, such as what spot-go status --line shows.
+	CachePath   = configdir.LocalCache(appName)
 	configFile  = filepath.Join(Path, "settings.json")
 	LibraryFile = filepath.Join(Path, "library.json")
 	// lockFile is locked while a run of spot-go refreshes the Spotify

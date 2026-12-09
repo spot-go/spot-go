@@ -7,6 +7,7 @@ With no command, `spot-go` opens the player. Its commands work from the shell, w
 
 {{< cards >}}
   {{< card link="status" title="status" icon="information-circle" subtitle="What Spotify is playing, on any device, and what plays next." >}}
+  {{< card link="status-line" title="Status line" icon="chat-alt" subtitle="What Spotify is playing, on one line, for the Claude Code status line." >}}
   {{< card link="play-pause-toggle" title="play, pause and toggle" icon="play" subtitle="Resume or pause Spotify, for a keyboard shortcut." >}}
   {{< card link="devices" title="devices" icon="device-mobile" subtitle="List the devices and move the playback to one." >}}
   {{< card link="completion" title="Shell completion" icon="terminal" subtitle="Complete the commands, their flags and your devices." >}}
@@ -17,7 +18,7 @@ With no command, `spot-go` opens the player. Its commands work from the shell, w
 | Command | What it does |
 | --- | --- |
 | `spot-go` | Open the player. |
-| [`spot-go status`](/docs/commands/status) | Show what Spotify is playing. `--json` prints it as JSON, and `--queue` also shows the next 20 songs and episodes in the queue. |
+| [`spot-go status`](/docs/commands/status) | Show what Spotify is playing. `--json` prints it as JSON, `--queue` also shows the next 20 songs and episodes in the queue, and [`--line`](/docs/commands/status-line) shows it on one line, for the Claude Code status line. |
 | [`spot-go play`](/docs/commands/play-pause-toggle) | Resume what Spotify plays. |
 | [`spot-go pause`](/docs/commands/play-pause-toggle) | Pause what Spotify plays. |
 | [`spot-go toggle`](/docs/commands/play-pause-toggle) | Pause what Spotify plays, or resume it. |
@@ -27,7 +28,7 @@ With no command, `spot-go` opens the player. Its commands work from the shell, w
 
 ## Logging in
 
-When spot-go isn't logged in, or needs you to log in again, a command says so and fails. spot-go then logs in as it opens the player.
+When spot-go isn't logged in, or needs you to log in again, a command says so and fails. spot-go then logs in as it opens the player. `spot-go status --line` says so too, but exits with status 0, for a status line (see [Status line](/docs/commands/status-line)).
 
 ## Sharing the login
 

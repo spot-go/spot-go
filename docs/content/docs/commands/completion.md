@@ -1,6 +1,6 @@
 ---
 title: Shell completion
-weight: 4
+weight: 5
 ---
 
 The Homebrew cask, the AUR package, the Debian, Fedora and Alpine packages and the Nix package install the completion of bash, zsh and fish, so `spot-go <tab>` completes the commands and their flags, and `spot-go devices <tab>` the names of your devices, as Spotify lists them then. bash needs the `bash-completion` package. With Homebrew, zsh needs Homebrew's completions in its `fpath`, as [Homebrew's Shell Completion](https://docs.brew.sh/Shell-Completion) shows.

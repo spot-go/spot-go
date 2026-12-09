@@ -1,7 +1,7 @@
 ---
 title: play, pause and toggle
 linkTitle: play, pause, toggle
-weight: 2
+weight: 3
 ---
 
 `spot-go play` resumes what Spotify plays, on the device it was paused on, and `spot-go pause` pauses it, on any device. `spot-go toggle` pauses it, or resumes it when it is paused, as `space` does in the player, so it suits a keyboard shortcut.

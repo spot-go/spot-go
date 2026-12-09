@@ -57,7 +57,7 @@ layout: hextra-home
   >}}
   {{< hextra/feature-card
     title="Commands for the shell"
-    subtitle="status, play, pause, toggle and devices, with JSON for scripts and status bars."
+    subtitle="status, play, pause, toggle and devices, with JSON for scripts and status bars, and a line for the Claude Code status line."
     link="docs/commands"
     icon="terminal"
   >}}

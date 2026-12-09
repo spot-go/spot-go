@@ -1,6 +1,6 @@
 ---
 title: devices
-weight: 3
+weight: 4
 ---
 
 `spot-go devices` lists the devices of your account that Spotify can play on, as the Spotify app does to connect to one, and as `d` does in the player (see [Devices](/docs/player/devices)), numbered: the one Spotify plays on first, marked with `*`, in the player's green on a terminal, and then the others, with their kind and their volume. spot-go's own device, `spot-go@` and the name of the computer, shows `not running` while its Soloist doesn't run on this computer, as when spot-go isn't open:

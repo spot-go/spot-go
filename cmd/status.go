@@ -111,16 +111,50 @@ terminal, it shortens the names and the artists that don't fit its width.
 Spotify doesn't tell which ones were added to the queue, and which come from
 the playlist, album or podcast.
 
+With --line, it shows what plays on one line, for the status line of Claude
+Code, or of another program that runs a command for it: the song and its
+artists, or the episode and its podcast, and how far it played, such as
+
+  🎧 ▶ Paranoid — Black Sabbath ███░░░░░░░ 1:00 / 2:48 🎧
+
+▶ is a song or an episode that plays, and ⏸ one that is paused. It prints
+nothing when nothing is playing. With COLUMNS set, as Claude Code sets it, it
+keeps the line 4 columns narrower, as Claude Code asks, and shortens the name
+and the artists that don't fit, with …. On a status line too narrow for 8
+columns of them, it leaves out the last 🎧, then the bar, then the time. It
+has the colors TERM allows, though its output isn't a terminal, but none with
+NO_COLOR set.
+
+A status line runs it often, so, unlike status, --line answers at once: it
+keeps what Spotify answered, and counts how far it played since. Once the
+answer is 5 seconds old, or the song ended, it shows it, and asks Spotify
+again in the background, for the next run. When it has no answer, or one over
+a minute old, it waits for the answer, up to 15 seconds, which it asks in the
+background too, so the next run finds it when Claude Code ends this one. When
+it can't ask in the background, or the run that asked kept no answer, it asks
+Spotify itself. When it can't keep the answer, as when it can't write to its
+cache folder, it still shows what plays, but says why on standard error. When
+it can't tell what plays, as when spot-go isn't logged in, or Spotify doesn't
+answer, it prints nothing, says why on standard error, and still exits with
+status 0, so a status line script that runs it shows its other lines.
+
 It uses the Spotify login of spot-go, so log in with spot-go first. It runs
 while spot-go runs too.`,
 		Example: `  spot-go status
   spot-go status --queue
   spot-go status --json | jq -r '.item.name // empty'
-  spot-go status --queue --json | jq -r '.queue[].name'`,
+  spot-go status --queue --json | jq -r '.queue[].name'
+  spot-go status --line
+
+  # The status line of Claude Code, in ~/.claude/settings.json
+  "statusLine": {"type": "command", "command": "spot-go status --line", "refreshInterval": 1}`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		SilenceUsage:      true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if statusLine || statuslineRefresh {
+				return statusline(cmd)
+			}
 			return spotifyRun(cmd, func(ctx context.Context, client *spotify.Client) error {
 				ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 				defer cancel()
@@ -160,6 +194,11 @@ func colorWriter(w io.Writer, env []string) *colorprofile.Writer {
 func init() {
 	statusCmd.Flags().BoolVar(&statusAsJSON, "json", false, "print the status as JSON")
 	statusCmd.Flags().BoolVar(&statusQueue, "queue", false, "also show the next 20 songs and episodes in the queue")
+	statusCmd.Flags().BoolVar(&statusLine, statusLineFlag, false, "show it on one line, for status lines, such as the one of Claude Code")
+	statusCmd.Flags().BoolVar(&statuslineRefresh, statuslineRefreshFlag, false, "ask Spotify what plays for the next runs of --line, and print nothing")
+	_ = statusCmd.Flags().MarkHidden(statuslineRefreshFlag)
+	statusCmd.MarkFlagsMutuallyExclusive(statusLineFlag, "json")
+	statusCmd.MarkFlagsMutuallyExclusive(statusLineFlag, "queue")
 	rootCmd.AddCommand(statusCmd)
 }
 
@@ -426,6 +465,14 @@ func by(item spotify.StatusItem) string {
 }
 
 func writeStatusJSON(w io.Writer, s spotify.Status, queue []spotify.StatusItem) error {
+	e := json.NewEncoder(w)
+	e.SetIndent("", "  ")
+	return e.Encode(statusJSONOf(s, queue))
+}
+
+// statusJSONOf is s, with queue, what plays next, as `spot-go status --json`
+// prints it.
+func statusJSONOf(s spotify.Status, queue []spotify.StatusItem) statusJSON {
 	out := statusJSON{
 		Playing:              s.Playing,
 		CurrentlyPlayingType: s.Kind,
@@ -453,9 +500,7 @@ func writeStatusJSON(w io.Writer, s spotify.Status, queue []spotify.StatusItem) 
 			out.Queue[n] = itemJSON(i)
 		}
 	}
-	e := json.NewEncoder(w)
-	e.SetIndent("", "  ")
-	return e.Encode(out)
+	return out
 }
 
 func itemJSON(i spotify.StatusItem) statusItemJSON {
@@ -484,24 +529,24 @@ func progressLine(played, duration time.Duration) string {
 		return clock(played)
 	}
 	played = min(played, duration)
-	return progressBar(played, duration) + " (" + clock(played) + " / " + clock(duration) + ")"
+	return progressBar(played, duration, progressBarWidth) + " (" + clock(played) + " / " + clock(duration) + ")"
 }
 
-// progressBar is a bar progressBarWidth columns wide, filled for played out
-// of duration in the green of the player, and the rest in the dark green of
-// the player's bar. As the player's bars, it fills a column once it played
-// all of it, so it is full only at the end. played is from 0 to duration.
-func progressBar(played, duration time.Duration) string {
+// progressBar is a bar width columns wide, filled for played out of duration
+// in the green of the player, and the rest in the dark green of the player's
+// bar. As the player's bars, it fills a column once it played all of it, so
+// it is full only at the end. played is from 0 to duration.
+func progressBar(played, duration time.Duration, width int) string {
 	bar := progress.New(
-		progress.WithWidth(progressBarWidth),
+		progress.WithWidth(width),
 		progress.WithoutPercentage(),
 		progress.WithFillCharacters(progress.DefaultFullCharFullBlock, progress.DefaultEmptyCharBlock),
 		progress.WithColors(styles.LipglossColorForegroundGreenSpotify),
 	)
 	bar.EmptyColor = styles.LipglossColorDarkGreen
 	// Whole columns, which Bubbles would round to the nearest one.
-	columns := progressBarWidth * int64(played) / int64(duration)
-	return bar.ViewAs(float64(columns) / progressBarWidth)
+	columns := int64(width) * int64(played) / int64(duration)
+	return bar.ViewAs(float64(columns) / float64(width))
 }
 
 // clock is d as minutes and seconds, such as 3:05, or with hours, such as
