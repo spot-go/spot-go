@@ -36,6 +36,10 @@ The player at the bottom of the window shows what Spotify is playing on any devi
 - The second row has a progress bar with the elapsed and total time. The time counts every second and follows Spotify every 5 seconds. On the right are shuffle (`⇄`) and repeat (`↻`, or `↻¹` while it repeats one song), lit while they are on, and the volume of the device, which follows the volume keys and changes made on other devices.
 - The bottom line lists the keys that control Spotify. The keys that don't fit a narrow window are left out.
 
+In [Ghostty](https://ghostty.org) and [Kitty](https://sw.kovidgoyal.net/kitty/), the terminals that can draw images in place of text, the player also shows the cover of the album, or of the episode, on the left of the two rows. A `♪` shows in its place while what plays has none, such as a local file. The cover needs a window of at least 70 columns and 22 lines, as the player takes two more lines with it, and doesn't show inside tmux.
+
+![The spot-go player in Ghostty, with the cover of the album that plays](/images/cover.png)
+
 A change made with these keys, such as a new repeat mode, a song added to Liked Songs, or why the volume or the position couldn't change, shows on the right of the first row for 3 seconds. While a tab starts something, the first row says so, and if it fails, why.
 
 In windows shorter than 16 lines, the player shrinks to the bottom line of the frame: the song or episode with its `✓` or `+`, a shorter progress bar, shuffle, repeat and the volume. The keys that control Spotify then show, as many as fit, under the list on the right, after the keys of the tab and `? keys`.

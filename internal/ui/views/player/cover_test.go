@@ -1,0 +1,338 @@
+package player
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi/kitty"
+	"github.com/spot-go/spot-go/internal/media"
+)
+
+const ghostty = "ghostty 1.4.0"
+
+// covers is where the player fetches covers in the tests.
+type covers struct {
+	size    int
+	err     error
+	fetched []string
+}
+
+func (c *covers) fetch(_ context.Context, url string) ([]byte, error) {
+	c.fetched = append(c.fetched, url)
+	if c.err != nil {
+		return nil, c.err
+	}
+	cover := image.NewRGBA(image.Rect(0, 0, c.size, c.size))
+	for i := range c.size {
+		cover.Set(i, i, color.White)
+	}
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, cover, nil); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// newCoverHarness is the player with So What playing, in a terminal that
+// calls itself name.
+func newCoverHarness(t *testing.T, name string, width, height int) (*harness, *covers) {
+	t.Helper()
+
+	api := soWhatOnPixel()
+	api.covers = true
+	h := newHarnessWith(t, api, width, height)
+	c := &covers{size: 300}
+	m := h.player()
+	m.cover.fetch = c.fetch
+	h.model = m
+	h.send(tea.TerminalVersionMsg{Name: name}, pollPlayback{})
+	return h, c
+}
+
+// playing makes Spotify report item.
+func (h *harness) playing(item string) {
+	h.t.Helper()
+
+	h.api.set(func(f *fakeAPI) { f.playingItem = item })
+	h.send(pollPlayback{})
+}
+
+// shownCover is the id of the cover the player shows, or 0 when it shows
+// none.
+func (h *harness) shownCover() int {
+	h.t.Helper()
+
+	view := h.view()
+	for id := firstCoverID; id <= firstCoverID*(keptCovers+1); id += firstCoverID {
+		shown := true
+		for _, line := range strings.Split(coverPlaceholder(id), "\n") {
+			shown = shown && strings.Contains(view, line)
+		}
+		if shown {
+			return id
+		}
+	}
+	if strings.ContainsRune(view, kitty.Placeholder) {
+		h.t.Fatalf("view shows part of a cover:\n%q", view)
+	}
+	return 0
+}
+
+func (h *harness) wantCover(id, sent int) {
+	h.t.Helper()
+
+	if got := h.shownCover(); got != id {
+		h.t.Fatalf("player shows cover %#x, want %#x", got, id)
+	}
+	if len(h.raw) != sent {
+		h.t.Fatalf("player sent %d covers, want %d", len(h.raw), sent)
+	}
+}
+
+func TestPlayerShowsTheCoverOfWhatPlays(t *testing.T) {
+	h, c := newCoverHarness(t, ghostty, 120, 40)
+
+	h.wantCover(firstCoverID, 1)
+	if want := []string{coverURL("spotify:track:so-what")}; !slices.Equal(c.fetched, want) {
+		t.Fatalf("fetched %q, want %q", c.fetched, want)
+	}
+	for _, text := range []string{"So What — Miles Davis", "on Pixel 7", "1:00 / 9:22", "60%"} {
+		if !strings.Contains(h.view(), text) {
+			t.Fatalf("view has no %q next to the cover:\n%s", text, h.view())
+		}
+	}
+
+	h.send(pollPlayback{}, tea.WindowSizeMsg{Width: 100, Height: 30})
+	h.wantCover(firstCoverID, 1)
+}
+
+func TestPlayerSendsTheCoverAsASmallPNG(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+
+	var data string
+	for i, chunk := range strings.Split(strings.TrimSuffix(h.raw[0], "\x1b\\"), "\x1b\\") {
+		options, payload, ok := strings.Cut(strings.TrimPrefix(chunk, "\x1b_G"), ";")
+		if !ok || !strings.HasPrefix(chunk, "\x1b_G") {
+			t.Fatalf("chunk %d = %.40q, want a Kitty graphics command", i, chunk)
+		}
+		data += payload
+		if i > 0 {
+			continue
+		}
+		for _, want := range []string{"a=T", "U=1", "q=2", "f=100", fmt.Sprintf("i=%d", firstCoverID), "c=8", "r=4"} {
+			if !slices.Contains(strings.Split(options, ","), want) {
+				t.Errorf("options = %q, want %s in them", options, want)
+			}
+		}
+	}
+	b, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cover.Bounds(), image.Rect(0, 0, coverPixels, coverPixels); got != want {
+		t.Fatalf("cover is %v, want %v", got, want)
+	}
+}
+
+func TestScaledKeepsTheShapeOfTheImage(t *testing.T) {
+	tests := []struct{ width, height, wantWidth, wantHeight int }{
+		{64, 64, 64, 64},
+		{100, 100, 100, 100},
+		{640, 640, 100, 100},
+		{400, 200, 100, 50},
+		{200, 400, 50, 100},
+		{1000, 1, 100, 1},
+	}
+	for _, tt := range tests {
+		got := scaled(image.NewRGBA(image.Rect(0, 0, tt.width, tt.height)), 100).Bounds()
+		if want := image.Rect(0, 0, tt.wantWidth, tt.wantHeight); got != want {
+			t.Errorf("scaled %dx%d is %v, want %v", tt.width, tt.height, got, want)
+		}
+	}
+}
+
+func TestOnlyTerminalsThatDrawCoversGetThem(t *testing.T) {
+	for name, want := range map[string]bool{
+		ghostty:                   true,
+		"ghostty 1.3.0-dev+abc":   true,
+		"kitty(0.51.1)":           true,
+		"tmux 3.6a":               false,
+		"WezTerm 20240203-110809": false,
+		"iTerm2 3.6.2":            false,
+		"XTerm(390)":              false,
+		"":                        false,
+	} {
+		h, c := newCoverHarness(t, name, 120, 40)
+
+		if got := h.shownCover() != 0; got != want {
+			t.Errorf("%q shows the cover: %t, want %t", name, got, want)
+		}
+		if got := len(c.fetched) > 0; got != want {
+			t.Errorf("%q fetches the cover: %t, want %t", name, got, want)
+		}
+		wantHeight := 40 - 3 - fullPlayerChrome
+		if want {
+			wantHeight = 40 - 3 - coverPlayerChrome
+		}
+		if got := h.playlists().height; got != wantHeight {
+			t.Errorf("%q leaves %d lines to the tab, want %d", name, got, wantHeight)
+		}
+	}
+}
+
+func TestCoverPlayerFitsTheWindow(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+	for width := 40; width <= 130; width += 5 {
+		for height := 8; height <= 40; height++ {
+			h.send(tea.WindowSizeMsg{Width: width, Height: height})
+
+			lines := strings.Split(h.view(), "\n")
+			if len(lines) > height {
+				t.Fatalf("%dx%d: view has %d lines", width, height, len(lines))
+			}
+			for _, line := range lines {
+				if got := lipgloss.Width(line); got > width {
+					t.Fatalf("%dx%d: line is %d columns wide: %q", width, height, got, line)
+				}
+			}
+			want := width >= minCoverPlayerWidth && height >= 3+coverPlayerChrome+minCoverPlayerContent
+			if got := h.shownCover() != 0; got != want {
+				t.Fatalf("%dx%d: shows the cover: %t, want %t", width, height, got, want)
+			}
+		}
+	}
+}
+
+func TestPlayerShowsTheCoverOfTheNextSong(t *testing.T) {
+	h, c := newCoverHarness(t, ghostty, 120, 40)
+
+	h.playing("spotify:track:freddie")
+	h.wantCover(2*firstCoverID, 2)
+
+	// The terminal still has the cover of So What.
+	h.playing("spotify:track:so-what")
+	h.wantCover(firstCoverID, 2)
+	if len(c.fetched) != 2 {
+		t.Fatalf("fetched %q, want each cover once", c.fetched)
+	}
+}
+
+func TestPlayerReplacesTheCoverShownLongestAgo(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+	for i := 2; i <= keptCovers; i++ {
+		h.playing(fmt.Sprintf("spotify:track:%d", i))
+		h.wantCover(i*firstCoverID, i)
+	}
+	h.playing("spotify:track:so-what")
+	h.wantCover(firstCoverID, keptCovers)
+
+	h.playing("spotify:track:new")
+	h.wantCover(2*firstCoverID, keptCovers+1)
+
+	h.playing("spotify:track:2")
+	h.wantCover(3*firstCoverID, keptCovers+2)
+}
+
+func TestPlayerDropsTheCoverOfASkippedSong(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+
+	h.send(coverLoaded{url: coverURL("spotify:track:skipped"), image: image.NewRGBA(image.Rect(0, 0, 1, 1))})
+
+	h.wantCover(firstCoverID, 1)
+}
+
+func TestPlayerShowsANoteWithoutACover(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+
+	h.api.set(func(f *fakeAPI) { f.covers = false })
+	h.playing("spotify:local:demo")
+
+	h.wantCover(0, 1)
+	if !strings.Contains(h.view(), noCover) {
+		t.Fatalf("view has no %s in place of the cover:\n%s", noCover, h.view())
+	}
+}
+
+func TestPlayerKeepsTheCoverUntilSpotifyReportsTheNextOne(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+	m := h.player()
+	m = m.publishCommand("spotify:track:freddie", media.Info{Title: "Freddie Freeloader", Playing: true})
+	h.model = m
+
+	h.send(progressTicked{})
+	h.wantCover(firstCoverID, 1)
+
+	// Spotify never reported a cover.
+	m = h.player()
+	m.nowPlaying.commandAt = time.Now().Add(-followGrace)
+	h.model = m
+	h.send(progressTicked{})
+	h.wantCover(0, 1)
+}
+
+func TestPlayerTriesACoverThatFailedAgain(t *testing.T) {
+	h, c := newCoverHarness(t, ghostty, 120, 40)
+	c.err = errors.New("offline")
+	h.holdTimers = true
+
+	h.playing("spotify:track:freddie")
+
+	h.wantCover(0, 1)
+	if want := (coverRetry{url: coverURL("spotify:track:freddie")}); !slices.Contains(h.timers, tea.Msg(want)) || !slices.Contains(h.delays, coverRetryAfter) {
+		t.Fatalf("timers = %v after %v, want %v after %v", h.timers, h.delays, want, coverRetryAfter)
+	}
+
+	c.err = nil
+	h.holdTimers = false
+	h.send()
+	h.wantCover(2*firstCoverID, 2)
+}
+
+func TestPlayerDoesNotRetryTheCoverOfASkippedSong(t *testing.T) {
+	h, c := newCoverHarness(t, ghostty, 120, 40)
+
+	h.send(coverRetry{url: coverURL("spotify:track:skipped")}, coverRetry{url: coverURL("spotify:track:so-what")})
+
+	h.wantCover(firstCoverID, 1)
+	if len(c.fetched) != 1 {
+		t.Fatalf("fetched %q, want only the cover of what plays", c.fetched)
+	}
+}
+
+func TestPlayerShowsANoteForACoverItCanNotRead(t *testing.T) {
+	h, _ := newCoverHarness(t, ghostty, 120, 40)
+	h.holdTimers = true
+	m := h.player()
+	m.cover.fetch = func(context.Context, string) ([]byte, error) { return []byte("not an image"), nil }
+	h.model = m
+
+	h.playing("spotify:track:freddie")
+
+	h.wantCover(0, 1)
+}
+
+func TestPlayerAsksTheTerminalWhatItIs(t *testing.T) {
+	m := newModel(120, 40)
+	h := &harness{t: t, model: m}
+
+	if msgs := h.exec(m.Init()); !slices.Contains(msgs, tea.RequestTerminalVersion()) {
+		t.Fatalf("Init sends %v, want it to ask the terminal for its version", msgs)
+	}
+}

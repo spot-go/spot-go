@@ -51,6 +51,21 @@ type (
 	playerHint struct {
 		key, desc string
 	}
+
+	// playerSize is how much of the player shows, which depends on the
+	// window.
+	playerSize int
+)
+
+const (
+	// compactPlayer only has the bottom line of the frame, which shows what
+	// plays.
+	compactPlayer playerSize = iota
+	// fullPlayer shows what plays in two rows, with the key hints in the
+	// bottom line of the frame.
+	fullPlayer
+	// coverPlayer is the full player with the cover on its left.
+	coverPlayer
 )
 
 const (
@@ -62,23 +77,31 @@ const (
 	// the bottom line of the frame, which shows what plays, and the empty
 	// last line of the window.
 	compactPlayerChrome = 2
+	// coverPlayerChrome is the number of lines the full player takes with
+	// the cover: coverRows in place of its two rows.
+	coverPlayerChrome = fullPlayerChrome - 2 + coverRows
 	// minFullPlayerContent is how many lines the tab content keeps with the
 	// full player. Shorter windows show the compact player.
 	minFullPlayerContent = 8
-	playerPadding        = 1
-	equalizerWidth       = 3
-	quietEqualizer       = "▁▁▁"
-	minWideBarWidth      = 10
-	volumeBarWidth       = 10
-	wideBarFilled        = "━"
-	wideBarHalf          = "╸"
-	wideBarEmpty         = "─"
-	shuffleIcon          = "⇄"
-	repeatIcon           = "↻"
-	repeatOneIcon        = "↻¹"
-	controlsGap          = "   "
-	noticeShownFor       = 3 * time.Second
-	nothingPlaying       = "Nothing is playing"
+	// minCoverPlayerContent is how many lines the tab content keeps with
+	// the cover, and minCoverPlayerWidth how wide the window is. Smaller
+	// windows show the player without it.
+	minCoverPlayerContent = 12
+	minCoverPlayerWidth   = 70
+	playerPadding         = 1
+	equalizerWidth        = 3
+	quietEqualizer        = "▁▁▁"
+	minWideBarWidth       = 10
+	volumeBarWidth        = 10
+	wideBarFilled         = "━"
+	wideBarHalf           = "╸"
+	wideBarEmpty          = "─"
+	shuffleIcon           = "⇄"
+	repeatIcon            = "↻"
+	repeatOneIcon         = "↻¹"
+	controlsGap           = "   "
+	noticeShownFor        = 3 * time.Second
+	nothingPlaying        = "Nothing is playing"
 )
 
 var (
@@ -106,10 +129,28 @@ var (
 	}
 )
 
-// hasRoomForFullPlayer reports whether a window with a tab row of rowHeight
-// lines has room for the full player.
-func (m Model) hasRoomForFullPlayer(rowHeight int) bool {
-	return m.Height-rowHeight-fullPlayerChrome >= minFullPlayerContent
+// playerSize is the player a window with a tab row of rowHeight lines has
+// room for.
+func (m Model) playerSize(rowHeight int) playerSize {
+	lines := m.Height - rowHeight
+	switch {
+	case m.cover.supported && m.Width >= minCoverPlayerWidth && lines-coverPlayerChrome >= minCoverPlayerContent:
+		return coverPlayer
+	case lines-fullPlayerChrome >= minFullPlayerContent:
+		return fullPlayer
+	}
+	return compactPlayer
+}
+
+// chrome is the number of lines the player takes below the tab content.
+func (s playerSize) chrome() int {
+	switch s {
+	case coverPlayer:
+		return coverPlayerChrome
+	case fullPlayer:
+		return fullPlayerChrome
+	}
+	return compactPlayerChrome
 }
 
 // activeStatus is the status of the active tab: what Spotify plays, or what
@@ -121,13 +162,10 @@ func (m Model) activeStatus() playbackStatus {
 	return playbackStatus{}
 }
 
-// playerView is the player at the bottom of a frame width columns wide. The
-// full player shows what plays in two rows, with the key hints in its
-// bottom line. The compact one only has room for the bottom line of the
-// frame, so it shows what plays there.
-func (m Model) playerView(width int, full bool, now time.Time) string {
+// playerView is the player at the bottom of a frame width columns wide.
+func (m Model) playerView(width int, size playerSize, now time.Time) string {
 	status := m.activeStatus()
-	if !full {
+	if size == compactPlayer {
 		// The bottom line is "└─ " + status + " " + "─"… + "┘", or with
 		// extras "└─ " + status + " " + "─"… + " " + extras + " ─┘".
 		extras := m.playerBar.compactExtras(width - 9 - minTitleWidth)
@@ -143,12 +181,35 @@ func (m Model) playerView(width int, full bool, now time.Time) string {
 	row := func(content string) string {
 		return frameStyle.Render("│") + pad + content + pad + frameStyle.Render("│")
 	}
-	return strings.Join([]string{
-		frameStyle.Render("├" + strings.Repeat("─", max(0, width-2)) + "┤"),
-		row(m.headlineRow(status, inner, now)),
-		row(m.progressRow(status, inner, now)),
-		bottomLine(width, hintLine(width-6), ""),
-	}, "\n")
+	var rows []string
+	if size == coverPlayer {
+		rows = m.coverPlayerRows(status, inner, now)
+	} else {
+		rows = []string{m.headlineRow(status, inner, now), m.progressRow(status, inner, now)}
+	}
+	lines := []string{frameStyle.Render("├" + strings.Repeat("─", max(0, width-2)) + "┤")}
+	for _, r := range rows {
+		lines = append(lines, row(r))
+	}
+	return strings.Join(append(lines, bottomLine(width, hintLine(width-6), "")), "\n")
+}
+
+// coverPlayerRows are the rows of the player with the cover on their left,
+// and the two rows of the full player in the middle of its height.
+func (m Model) coverPlayerRows(status playbackStatus, width int, now time.Time) []string {
+	width -= coverColumns + len(coverGap)
+	rows := strings.Split(m.cover.view(), "\n")
+	for i := range rows {
+		beside := strings.Repeat(" ", width)
+		switch i {
+		case coverRows/2 - 1:
+			beside = m.headlineRow(status, width, now)
+		case coverRows / 2:
+			beside = m.progressRow(status, width, now)
+		}
+		rows[i] += coverGap + beside
+	}
+	return rows
 }
 
 // headlineRow is the first row of the full player: the song or episode with

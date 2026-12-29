@@ -55,6 +55,7 @@ type (
 		keyList       keyList
 		devices       devicePicker
 		deviceSwitch  deviceSwitch
+		cover         coverArt
 		// keepPlaying is true when the user chose to keep the music playing
 		// after spot-go quits.
 		keepPlaying bool
@@ -177,13 +178,15 @@ func NewModel(
 		after:         after,
 		publish:       publish,
 		ownModes:      ownModes,
+		cover:         coverArt{fetch: media.FetchArtwork},
 	}
 	m.broadcast(m.contentDimension())
 	return m
 }
 
 func (m Model) Init() tea.Cmd {
-	var cmds []tea.Cmd
+	// The answer tells whether the terminal draws covers.
+	cmds := []tea.Cmd{tea.RequestTerminalVersion}
 	for _, t := range m.tabs {
 		if t.initialized {
 			cmds = append(cmds, t.content.Init())
@@ -202,6 +205,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.followActive()
 	m, cmd = m.followLike(cmd)
+	m, cmd = m.followCover(cmd)
 	return m.tickProgress(cmd)
 }
 
@@ -400,6 +404,15 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.broadcast(msg), m.rememberPolledVolume(msg))
 
+	case tea.TerminalVersionMsg:
+		return m.terminalKnown(msg)
+
+	case coverLoaded:
+		return m.coverLoaded(msg)
+
+	case coverRetry:
+		return m.coverRetry(msg)
+
 	case tea.WindowSizeMsg:
 		m.WindowSizeMsg = msg
 		return m, m.broadcast(m.contentDimension())
@@ -525,20 +538,16 @@ func (m Model) tabRowWith(padding int) string {
 	return lipgloss.JoinHorizontal(lipgloss.Bottom, row, gap, closeBox)
 }
 
-// layout is the tab row, the size of the tab content under it, and whether
-// the window has room for the full player under the content.
-func (m Model) layout() (string, contentDimension, bool) {
+// layout is the tab row, the size of the tab content under it, and the
+// player the window has room for under the content.
+func (m Model) layout() (string, contentDimension, playerSize) {
 	row := m.tabRow()
-	full := m.hasRoomForFullPlayer(lipgloss.Height(row))
-	chrome := compactPlayerChrome
-	if full {
-		chrome = fullPlayerChrome
-	}
+	size := m.playerSize(lipgloss.Height(row))
 	return row, contentDimension{
 		width:       lipgloss.Width(row) - windowStyle.GetHorizontalFrameSize(),
-		height:      m.Height - lipgloss.Height(row) - chrome,
-		spotifyKeys: !full,
-	}, full
+		height:      m.Height - lipgloss.Height(row) - size.chrome(),
+		spotifyKeys: size == compactPlayer,
+	}, size
 }
 
 func (m Model) contentDimension() contentDimension {
@@ -547,7 +556,7 @@ func (m Model) contentDimension() contentDimension {
 }
 
 func (m Model) View() tea.View {
-	row, cd, full := m.layout()
+	row, cd, size := m.layout()
 	if lipgloss.Width(row) > m.Width || cd.height < minContentHeight {
 		if m.quitPrompt.open {
 			return views.FullScreen(lipgloss.NewStyle().
@@ -578,7 +587,7 @@ func (m Model) View() tea.View {
 		Width(cd.width + windowStyle.GetHorizontalBorderSize()).
 		Height(cd.height).
 		Render(content)
-	player := m.playerView(lipgloss.Width(row), full, time.Now())
+	player := m.playerView(lipgloss.Width(row), size, time.Now())
 	return views.FullScreen(docStyle.Height(m.Height).Render(row+"\n"+window+"\n"+player), m.Height)
 }
 

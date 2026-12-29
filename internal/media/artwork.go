@@ -54,10 +54,11 @@ const (
 	artworkRetry = time.Minute
 )
 
+var artworkClient = &http.Client{Timeout: artworkTimeout}
+
 func newArtworks(show func(Info, []byte)) *artworks {
-	client := &http.Client{Timeout: artworkTimeout}
 	return &artworks{
-		fetch:    func(ctx context.Context, url string) ([]byte, error) { return fetchArtwork(ctx, client, url) },
+		fetch:    FetchArtwork,
 		show:     show,
 		now:      time.Now,
 		fetching: map[string]bool{},
@@ -131,6 +132,11 @@ func (a *artworks) loaded(url string) {
 	if a.latest.Artwork == url {
 		a.show(a.latest.later(a.now().Sub(a.latestAt)), image)
 	}
+}
+
+// FetchArtwork gets the image at url, the Artwork of an Info.
+func FetchArtwork(ctx context.Context, url string) ([]byte, error) {
+	return fetchArtwork(ctx, artworkClient, url)
 }
 
 func fetchArtwork(ctx context.Context, client *http.Client, url string) ([]byte, error) {

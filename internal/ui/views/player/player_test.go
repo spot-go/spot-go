@@ -885,6 +885,8 @@ type (
 		holdTimers    bool
 		timers        []tea.Msg
 		delays        []time.Duration
+		// raw is what the player wrote to the terminal besides its view.
+		raw []string
 	}
 
 	timerMsg struct {
@@ -984,7 +986,7 @@ func (h *harness) send(msgs ...tea.Msg) {
 			h.timers = append(h.timers, timer.msg)
 			continue
 		}
-		switch msg.(type) {
+		switch msg := msg.(type) {
 		case playlistsLoaded:
 			h.playlistLoads++
 		case showsLoaded:
@@ -993,6 +995,8 @@ func (h *harness) send(msgs ...tea.Msg) {
 			h.albumLoads++
 		case artistsLoaded:
 			h.artistLoads++
+		case tea.RawMsg:
+			h.raw = append(h.raw, fmt.Sprint(msg.Msg))
 		}
 
 		var cmd tea.Cmd
