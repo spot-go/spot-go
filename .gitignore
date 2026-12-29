@@ -5,6 +5,9 @@
 *.so
 *.dylib
 
+# The program go build writes at the root
+/spot-go
+
 # Test binary, built with `go test -c`
 *.test
 
