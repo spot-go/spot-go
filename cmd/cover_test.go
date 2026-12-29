@@ -12,6 +12,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,11 +33,17 @@ type coverHarness struct {
 	realSize      func(io.Writer) (int, int)
 }
 
+// iTerm and iTermOverSSH are what iTerm2 sets, in place of what Ghostty does.
+var (
+	iTerm        = map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "iTerm.app", "LC_TERMINAL": "iTerm2"}
+	iTermOverSSH = map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "", "LC_TERMINAL": "iTerm2"}
+)
+
 func fakeCover(t *testing.T) *coverHarness {
 	t.Helper()
 	// TTY_FORCE makes the buffer the tests write to a terminal for
 	// colorprofile, and NO_COLOR leaves the progress bar without colors.
-	for name, value := range map[string]string{"TTY_FORCE": "1", "NO_COLOR": "1", "TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty"} {
+	for name, value := range map[string]string{"TTY_FORCE": "1", "NO_COLOR": "1", "TERM": "xterm-ghostty", "TERM_PROGRAM": "ghostty", "LC_TERMINAL": ""} {
 		t.Setenv(name, value)
 	}
 	for _, name := range innerTerminals {
@@ -76,23 +83,33 @@ func playingWithCover(kind string) spotify.Status {
 
 // drawn is what comes before the cover in out, the size of the cover, in
 // columns and rows, as the sequence that draws it says, and in pixels, and the
-// text after it.
+// text after it, as the terminal shows it, to the right of the cover.
 func drawn(t *testing.T, out string) (before, size, after string) {
 	t.Helper()
-	image := regexp.MustCompile(`(?s)^(.*?)((?:\x1b_G[^\x1b]*\x1b\\)+)(.*)$`).FindStringSubmatch(out)
+	// As Kitty takes it, in chunks, and as iTerm2 does, with the cursor
+	// saved and restored.
+	image := regexp.MustCompile(`(?s)^(.*?)((?:\x1b_G[^\x1b]*\x1b\\)+|\x1b7\x1b\]1337;File=[^\a]*\a\x1b8)(.*)$`).FindStringSubmatch(out)
 	if image == nil {
 		return "", "", ansi.Strip(out)
 	}
 	var encoded strings.Builder
-	for _, chunk := range regexp.MustCompile(`;([^\x1b]*)\x1b`).FindAllStringSubmatch(image[2], -1) {
+	for _, chunk := range regexp.MustCompile(`(?:_G[^;]*;|:)([^\x1b\a]*)[\x1b\a]`).FindAllStringSubmatch(image[2], -1) {
 		encoded.WriteString(chunk[1])
 	}
 	cover, err := png.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded.String())))
 	if err != nil {
 		t.Fatal(err)
 	}
-	size = fmt.Sprintf("%s %dx%d", regexp.MustCompile(`c=\d+,r=\d+`).FindString(image[2]), cover.Width, cover.Height)
-	return image[1], size, ansi.Strip(image[3])
+	size = fmt.Sprintf("%s %dx%d", regexp.MustCompile(`c=\d+,r=\d+|width=\d+;height=\d+`).FindString(image[2]), cover.Width, cover.Height)
+	// Spaces erase the cover in iTerm2, so the lines get past it without them.
+	if regexp.MustCompile(`(?m)^ `).MatchString(image[3]) {
+		t.Errorf("status writes spaces over the cover:\n%q", image[3])
+	}
+	after = regexp.MustCompile(`\x1b\[\d+C`).ReplaceAllStringFunc(image[3], func(forward string) string {
+		n, _ := strconv.Atoi(strings.Trim(forward, "\x1b[C"))
+		return strings.Repeat(" ", n)
+	})
+	return image[1], size, ansi.Strip(after)
 }
 
 func TestStatusShowsTheCover(t *testing.T) {
@@ -101,6 +118,7 @@ func TestStatusShowsTheCover(t *testing.T) {
 	long.Item.Artists = []string{"坂本龍一坂本龍一坂本龍一坂本龍一坂本龍一坂本龍一坂本龍一坂本龍一"}
 	tests := []struct {
 		name       string
+		env        map[string]string
 		status     spotify.Status
 		columns    int
 		rows       int
@@ -108,7 +126,7 @@ func TestStatusShowsTheCover(t *testing.T) {
 		wantSize   string
 		want       string
 	}{
-		{"song", playingWithCover(spotify.KindTrack), 80, 24, "\n\n\n\n\n\n\n\x1b[7A", "c=14,r=7 300x300", `
+		{"song", nil, playingWithCover(spotify.KindTrack), 80, 24, "\n\n\n\n\n\n\n\x1b[7A", "c=14,r=7 300x300", `
                 Playing   Paranoid
                 Artist    Black Sabbath
                 Album     Paranoid
@@ -117,7 +135,7 @@ func TestStatusShowsTheCover(t *testing.T) {
                 Shuffle   off
                 Repeat    off
 `},
-		{"episode", playingWithCover(spotify.KindEpisode), 80, 24, "\n\n\n\n\n\n\x1b[6A", "c=12,r=6 288x288", `
+		{"episode", nil, playingWithCover(spotify.KindEpisode), 80, 24, "\n\n\n\n\n\n\x1b[6A", "c=12,r=6 288x288", `
               Playing   The Episode
               Podcast   The Daily
               Progress  ███████░░░░░░░░░░░░░ (1:00 / 2:48)
@@ -127,7 +145,7 @@ func TestStatusShowsTheCover(t *testing.T) {
 `},
 		// The cover needs 70 columns, and a line of the terminal more than
 		// it takes, where the cursor ends.
-		{"smallest terminal, names that don't fit", long, 70, 8, "\n\n\n\n\n\n\n\x1b[7A", "c=14,r=7 300x300", `
+		{"smallest terminal, names that don't fit", nil, long, 70, 8, "\n\n\n\n\n\n\n\x1b[7A", "c=14,r=7 300x300", `
                 Playing   Symphony No. 9 in D Minor, Op. 125
                           "Choral": IV. Finale. Presto - Allegro
                           assai vivace
@@ -139,11 +157,33 @@ func TestStatusShowsTheCover(t *testing.T) {
                 Shuffle   off
                 Repeat    off
 `},
+		{"iTerm2", iTerm, long, 80, 24, "\n\n\n\n\n\n\n\x1b[7A", "width=14;height=7 300x300", `
+                Playing   Symphony No. 9 in D Minor, Op. 125 "Choral": IV.
+                          Finale. Presto - Allegro assai vivace
+                Artist    坂本龍一坂本龍一坂本龍一坂本龍一坂本龍一坂本龍一坂本
+                          龍一坂本龍一
+                Album     Paranoid
+                Progress  ███████░░░░░░░░░░░░░ (1:00 / 2:48)
+                Device    Pixel 7 (Smartphone, volume 55%)
+                Shuffle   off
+                Repeat    off
+`},
+		{"episode in iTerm2, over SSH", iTermOverSSH, playingWithCover(spotify.KindEpisode), 80, 24, "\n\n\n\n\n\n\x1b[6A", "width=12;height=6 288x288", `
+              Playing   The Episode
+              Podcast   The Daily
+              Progress  ███████░░░░░░░░░░░░░ (1:00 / 2:48)
+              Device    Pixel 7 (Smartphone, volume 55%)
+              Shuffle   off
+              Repeat    off
+`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := fakeCover(t)
 			h.columns, h.rows = tt.columns, tt.rows
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
 
 			var b bytes.Buffer
 			if err := showStatus(t.Context(), &b, tt.status); err != nil {
@@ -285,8 +325,8 @@ Repeat    off
 			if err := showStatus(ctx, &b, s); err != nil {
 				t.Fatal(err)
 			}
-			if got := ansi.Strip(b.String()); got != want || strings.Contains(b.String(), "\x1b_G") {
-				t.Errorf("status =\n%s\nwant\n%s", got, want)
+			if got := strings.ReplaceAll(b.String(), "\x1b[m", ""); got != want {
+				t.Errorf("status =\n%q\nwant\n%q", got, want)
 			}
 			if got := len(h.fetched) > 0; got != tt.fetched {
 				t.Errorf("fetched %q, want a cover: %t", h.fetched, tt.fetched)
@@ -313,36 +353,49 @@ func TestStatusInterruptedWhileItGetsTheCover(t *testing.T) {
 	}
 }
 
-func TestDrawsImages(t *testing.T) {
-	tests := []struct {
-		env  string
-		want bool
-	}{
-		{"TERM=xterm-ghostty TERM_PROGRAM=ghostty", true},
+func TestTerminalsThatDrawImages(t *testing.T) {
+	const kitty, iTerm = "\x1b_G", "\x1b7\x1b]1337;File="
+	tests := []struct{ env, want string }{
+		{"TERM=xterm-ghostty TERM_PROGRAM=ghostty", kitty},
 		// Over SSH, only TERM gets there.
-		{"TERM=xterm-ghostty", true},
-		{"TERM=xterm-kitty", true},
-		{"TERM=xterm-256color TERM_PROGRAM=ghostty", true},
-		{"TERM=xterm-ghostty TMUX=", true},
-		{"TERM=xterm-256color", false},
-		{"TERM=xterm-256color TERM_PROGRAM=iTerm.app", false},
-		{"TERM=xterm-256color TERM_PROGRAM=vscode", false},
-		{"TERM=dumb TERM_PROGRAM=ghostty", false},
-		// Terminals started from Ghostty, or in it.
-		{"TERM=alacritty TERM_PROGRAM=ghostty", false},
-		{"TERM=tmux-256color TERM_PROGRAM=tmux TMUX=/tmp/tmux-501/default,1,0", false},
-		{"TERM=xterm-ghostty TMUX=/tmp/tmux-501/default,1,0", false},
-		{"TERM=xterm-ghostty STY=1.pts-0.host", false},
-		{"TERM=xterm-ghostty TERM_PROGRAM=ghostty ZELLIJ=0", false},
-		{"TERM=xterm-256color TERM_PROGRAM=ghostty NVIM=/tmp/nvim.sock", false},
-		{"TERM=xterm-256color TERM_PROGRAM=ghostty TERMINAL_EMULATOR=JetBrains-JediTerm", false},
-		{"TERM=xterm-256color TERM_PROGRAM=ghostty VIM_TERMINAL=901", false},
-		{"TERM=xterm-256color TERM_PROGRAM=ghostty INSIDE_EMACS=30.1,comint", false},
-		{"", false},
+		{"TERM=xterm-ghostty", kitty},
+		{"TERM=xterm-kitty", kitty},
+		{"TERM=xterm-256color TERM_PROGRAM=ghostty", kitty},
+		{"TERM=xterm-ghostty TMUX=", kitty},
+		{"TERM=xterm-256color TERM_PROGRAM=iTerm.app LC_TERMINAL=iTerm2", iTerm},
+		{"TERM=xterm TERM_PROGRAM=iTerm.app", iTerm},
+		// Over SSH, LC_TERMINAL gets there too.
+		{"TERM=xterm-256color LC_TERMINAL=iTerm2", iTerm},
+		{"TERM=xterm-256color", ""},
+		{"TERM=xterm-256color TERM_PROGRAM=Apple_Terminal", ""},
+		{"TERM=dumb TERM_PROGRAM=ghostty", ""},
+		{"TERM=dumb TERM_PROGRAM=iTerm.app LC_TERMINAL=iTerm2", ""},
+		// Terminals started from Ghostty or iTerm2, or in them.
+		{"TERM=xterm-ghostty TERM_PROGRAM=ghostty LC_TERMINAL=iTerm2", kitty},
+		{"TERM=xterm-256color TERM_PROGRAM=vscode LC_TERMINAL=iTerm2", ""},
+		{"TERM=alacritty TERM_PROGRAM=ghostty", ""},
+		{"TERM=alacritty TERM_PROGRAM=iTerm.app LC_TERMINAL=iTerm2", ""},
+		{"TERM=tmux-256color TERM_PROGRAM=tmux TMUX=/tmp/tmux-501/default,1,0", ""},
+		{"TERM=xterm-ghostty TMUX=/tmp/tmux-501/default,1,0", ""},
+		{"TERM=xterm-256color TERM_PROGRAM=iTerm.app LC_TERMINAL=iTerm2 TMUX=/tmp/tmux-501/default,1,0", ""},
+		{"TERM=xterm-ghostty STY=1.pts-0.host", ""},
+		{"TERM=xterm-ghostty TERM_PROGRAM=ghostty ZELLIJ=0", ""},
+		{"TERM=xterm-256color TERM_PROGRAM=ghostty NVIM=/tmp/nvim.sock", ""},
+		{"TERM=xterm-256color TERM_PROGRAM=ghostty TERMINAL_EMULATOR=JetBrains-JediTerm", ""},
+		{"TERM=xterm-256color TERM_PROGRAM=ghostty VIM_TERMINAL=901", ""},
+		{"TERM=xterm-256color TERM_PROGRAM=ghostty INSIDE_EMACS=30.1,comint", ""},
+		{"", ""},
 	}
 	for _, tt := range tests {
-		if got := drawsImages(strings.Fields(tt.env)); got != tt.want {
-			t.Errorf("drawsImages(%q) = %t, want %t", tt.env, got, tt.want)
+		draw := drawing(strings.Fields(tt.env))
+		if draw == nil {
+			if tt.want != "" {
+				t.Errorf("with %q, the terminal draws no images, want %q", tt.env, tt.want)
+			}
+			continue
+		}
+		if got := draw(image.NewRGBA(image.Rect(0, 0, 1, 1)), 7); tt.want == "" || !strings.HasPrefix(got, tt.want) {
+			t.Errorf("with %q, the terminal draws images with %q, want %q", tt.env, got, tt.want)
 		}
 	}
 }

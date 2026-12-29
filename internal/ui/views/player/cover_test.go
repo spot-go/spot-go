@@ -17,10 +17,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi/kitty"
 )
 
-const ghostty = "ghostty 1.4.0"
+const (
+	ghostty = "ghostty 1.4.0"
+	iTerm   = "iTerm2 3.7.11"
+)
 
 // covers is where the player fetches covers in the tests.
 type covers struct {
@@ -57,7 +61,7 @@ func newCoverHarness(t *testing.T, name string, width, height int) (*harness, *c
 	m := h.player()
 	m.cover.fetch = c.fetch
 	h.model = m
-	h.send(tea.TerminalVersionMsg{Name: name}, pollPlayback{})
+	h.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor}, tea.TerminalVersionMsg{Name: name}, pollPlayback{})
 	return h, c
 }
 
@@ -74,8 +78,9 @@ func (h *harness) playing(item string) {
 func (h *harness) shownCover() int {
 	h.t.Helper()
 
-	view := h.view()
-	for id := firstCoverID; id <= firstCoverID*(keptCovers+1); id += firstCoverID {
+	view := h.model.View().Content
+	for n := range keptCovers + 1 {
+		id := h.player().cover.terminal.id(n)
 		shown := true
 		for _, line := range strings.Split(coverPlaceholder(id), "\n") {
 			shown = shown && strings.Contains(view, line)
@@ -100,6 +105,10 @@ func (h *harness) wantCover(id, sent int) {
 		h.t.Fatalf("player sent %d covers, want %d", len(h.raw), sent)
 	}
 }
+
+// firstCoverID is the id of the first cover in Ghostty, and the others are its
+// multiples.
+const firstCoverID = 1 << 24
 
 func TestPlayerShowsTheCoverOfWhatPlays(t *testing.T) {
 	h, c := newCoverHarness(t, ghostty, 120, 40)
@@ -147,6 +156,57 @@ func TestPlaceholdersNameTheCoverTheTerminalGot(t *testing.T) {
 	}
 }
 
+// TestPlaceholdersInITermHaveAColor has what iTerm2 takes the id of the image
+// from: the color, by its number among the 256, and the third diacritic, which
+// has to be there, U+0305 for 0. With no color, it finds no image.
+func TestPlaceholdersInITermHaveAColor(t *testing.T) {
+	h, _ := newCoverHarness(t, iTerm, 120, 40)
+
+	h.wantCover(240, 1)
+	if want := "i=240,"; !strings.Contains(h.raw[0], want) {
+		t.Errorf("player sent %.60q, want %s in it", h.raw[0], want)
+	}
+	view := h.model.View().Content
+	for _, want := range []string{
+		"\x1b[38;5;240m\U0010EEEE\u0305\u0305\u0305\U0010EEEE\u0305\u030D\u0305",
+		"\x1b[38;5;240m\U0010EEEE\u030D\u0305\u0305\U0010EEEE\u030D\u030D\u0305",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view has no placeholders %+q:\n%+q", want, view)
+		}
+	}
+
+	h.playing("spotify:track:freddie")
+	h.wantCover(241, 2)
+}
+
+func TestITermShowsCoversOnlyWithColors(t *testing.T) {
+	for profile, want := range map[colorprofile.Profile]bool{
+		colorprofile.TrueColor: true,
+		colorprofile.ANSI256:   true,
+		colorprofile.ANSI:      false,
+		colorprofile.ASCII:     false,
+	} {
+		for _, name := range []string{iTerm, ghostty} {
+			h, _ := newCoverHarness(t, "", 120, 40)
+			// The terminal may answer before the player knows its colors.
+			h.send(tea.ColorProfileMsg{Profile: colorprofile.ASCII}, tea.TerminalVersionMsg{Name: name}, tea.ColorProfileMsg{Profile: profile}, pollPlayback{})
+
+			want := want || name == ghostty
+			if got := h.shownCover() != 0; got != want {
+				t.Errorf("%s with %v shows the cover: %t, want %t", name, profile, got, want)
+			}
+			wantHeight := 40 - 3 - fullPlayerChrome
+			if want {
+				wantHeight = 40 - 3 - coverPlayerChrome
+			}
+			if got := h.playlists().height; got != wantHeight {
+				t.Errorf("%s with %v leaves %d lines to the tab, want %d", name, profile, got, wantHeight)
+			}
+		}
+	}
+}
+
 func TestPlayerSendsTheCoverBeforeItShows(t *testing.T) {
 	h, _ := newCoverHarness(t, ghostty, 120, 40)
 	h.playing("spotify:track:freddie")
@@ -171,7 +231,12 @@ func TestPlayerSendsTheCoverAsASmallPNG(t *testing.T) {
 	h, _ := newCoverHarness(t, ghostty, 120, 40)
 
 	var data string
-	for i, chunk := range strings.Split(strings.TrimSuffix(h.raw[0], "\x1b\\"), "\x1b\\") {
+	// It first deletes the image that had the id.
+	raw, ok := strings.CutPrefix(h.raw[0], fmt.Sprintf("\x1b_Gq=2,i=%d,d=I,a=d\x1b\\", firstCoverID))
+	if !ok {
+		t.Fatalf("player sends %.60q, want it to delete the image first", h.raw[0])
+	}
+	for i, chunk := range strings.Split(strings.TrimSuffix(raw, "\x1b\\"), "\x1b\\") {
 		options, payload, ok := strings.Cut(strings.TrimPrefix(chunk, "\x1b_G"), ";")
 		if !ok || !strings.HasPrefix(chunk, "\x1b_G") {
 			t.Fatalf("chunk %d = %.40q, want a Kitty graphics command", i, chunk)
@@ -210,7 +275,15 @@ func TestOnlyTerminalsThatDrawCoversGetThem(t *testing.T) {
 		"kitty":                   false,
 		"tmux 3.6a":               false,
 		"WezTerm 20240203-110809": false,
-		"iTerm2 3.6.2":            false,
+		"iTerm2 3.7.11":           true,
+		"iTerm2 3.6.7":            true,
+		"iTerm2 3.6.10beta1":      true,
+		"iTerm2 3.7.0beta1":       true,
+		"iTerm2 4.0":              true,
+		"iTerm2 3.6.6":            false,
+		"iTerm2 3.5.14":           false,
+		"iTerm2 3.6":              false,
+		"iTerm2":                  false,
 		"XTerm(390)":              false,
 		"":                        false,
 	} {

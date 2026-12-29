@@ -3,7 +3,9 @@ package cover
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"math/rand/v2"
 	"regexp"
@@ -69,8 +71,13 @@ func TestSequences(t *testing.T) {
 	for i := 3; i < len(img.Pix); i += 4 {
 		img.Pix[i] = 255
 	}
+	const forget = "\x1b_Gq=2,i=16777216,d=I,a=d\x1b\\"
+	send, ok := strings.CutPrefix(Send(1<<24, img, 4), forget)
+	if !ok {
+		t.Errorf("Send doesn't start with %q", forget)
+	}
 	for _, tt := range []struct{ name, sequence, want string }{
-		{"Send", Send(1<<24, img, 4), "f=100,q=2,i=16777216,U=1,c=8,r=4,a=T"},
+		{"Send", send, "f=100,q=2,i=16777216,U=1,c=8,r=4,a=T"},
 		{"Draw", Draw(img, 7), "f=100,q=2,C=1,c=14,r=7,a=T"},
 	} {
 		chunks := regexp.MustCompile("\x1b_G([^;]*);([^\x1b]*)\x1b\\\\").FindAllStringSubmatch(tt.sequence, -1)
@@ -98,6 +105,31 @@ func TestSequences(t *testing.T) {
 		}
 		if got.Bounds() != img.Bounds() || got.At(5, 9) != img.At(5, 9) {
 			t.Errorf("%s is another image", tt.name)
+		}
+	}
+}
+
+func TestDrawITerm(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 3, 2))
+	img.Set(2, 1, color.RGBA{R: 200, A: 255})
+	for _, rows := range []int{7, 1} {
+		sequence := regexp.MustCompile("^\x1b7\x1b]1337;File=inline=1;size=(\\d+);width=(\\d+);height=(\\d+);preserveAspectRatio=0:([^\a]*)\a\x1b8$").FindStringSubmatch(DrawITerm(img, rows))
+		if sequence == nil {
+			t.Fatalf("DrawITerm is %q", DrawITerm(img, rows))
+		}
+		data, err := base64.StdEncoding.DecodeString(sequence[4])
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Bounds() != img.Bounds() || color.RGBAModel.Convert(got.At(2, 1)) != img.At(2, 1) {
+			t.Error("DrawITerm is another image")
+		}
+		if size := fmt.Sprint(len(data)); sequence[1] != size || sequence[2] != fmt.Sprint(2*rows) || sequence[3] != fmt.Sprint(rows) {
+			t.Errorf("DrawITerm in %d rows is %q bytes, %q by %q, want %s, %d by %d", rows, sequence[1], sequence[2], sequence[3], size, 2*rows, rows)
 		}
 	}
 }

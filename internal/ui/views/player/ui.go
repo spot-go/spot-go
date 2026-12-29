@@ -407,6 +407,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case tea.TerminalVersionMsg:
 		return m.terminalKnown(msg)
 
+	case tea.ColorProfileMsg:
+		return m.colorsKnown(msg)
+
 	case coverLoaded:
 		return m.coverLoaded(msg)
 

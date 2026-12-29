@@ -105,9 +105,9 @@ var (
 album, or the episode and its podcast, how far it played, the device, its
 volume, and shuffle and repeat.
 
-In Ghostty and Kitty, when the terminal is at least 70 columns wide and taller than
-the status, it also shows the cover of the album, or of the episode, on the
-left.
+In Ghostty, Kitty and iTerm2, when the terminal is at least 70 columns wide and
+taller than the status, it also shows the cover of the album, or of the
+episode, on the left.
 
 With --queue, it also shows the next 20 songs and episodes in the queue,
 numbered, with their artists, or their podcast, and how long they last. On a
@@ -353,9 +353,10 @@ func statusLines(s spotify.Status) [][2]string {
 	return lines
 }
 
-// writeLines writes lines, with their values in a column, after indent
-// spaces. On a terminal columns columns wide, it wraps the values that don't
-// fit, in their column; with columns 0, it writes them whole.
+// writeLines writes lines, with their values in a column. On a terminal columns
+// columns wide, it writes them indent columns to the right, without clearing
+// what is there, and wraps the values that don't fit, in their column. With
+// indent 0 and columns 0, it writes them whole, and doesn't move the cursor.
 func writeLines(w io.Writer, lines [][2]string, indent, columns int) error {
 	labels := 0
 	for _, l := range lines {
@@ -363,11 +364,15 @@ func writeLines(w io.Writer, lines [][2]string, indent, columns int) error {
 			labels = max(labels, len(l[0]))
 		}
 	}
+	margin := ""
+	if indent > 0 {
+		margin = ansi.CursorForward(indent)
+	}
 	var b strings.Builder
 	for _, l := range lines {
 		label, value := l[0], l[1]
 		if value == "" {
-			b.WriteString(strings.Repeat(" ", indent) + label + "\n")
+			b.WriteString(margin + label + "\n")
 			continue
 		}
 		if columns > 0 {
@@ -376,7 +381,7 @@ func writeLines(w io.Writer, lines [][2]string, indent, columns int) error {
 			value = ansi.Hardwrap(ansi.Wrap(value, room-len(" -"), ""), room, false)
 		}
 		for part := range strings.SplitSeq(value, "\n") {
-			fmt.Fprintf(&b, "%*s%-*s  %s\n", indent, "", labels, label, part)
+			fmt.Fprintf(&b, "%s%-*s  %s\n", margin, labels, label, part)
 			label = ""
 		}
 	}

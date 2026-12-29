@@ -28,7 +28,6 @@ type (
 		ctx                context.Context
 		spotifyClient      *spotify.Client
 		spotifyUser        *libspotify.PrivateUser
-		playerDevice       *libspotify.PlayerDevice
 		webAPILoginSent    bool
 		soloistUpdateTried bool
 		msg                string
@@ -37,8 +36,10 @@ type (
 		activeModel        tea.Model
 		filedownloader     filedownloader.Model
 
-		player  *player.Model
 		publish func(media.Info)
+		// colors is what Bubble Tea says about the colors of the terminal,
+		// once, when spot-go starts, for the player.
+		colors tea.ColorProfileMsg
 
 		// authorization is the login going on in the browser.
 		authorization *spotify.Authorization
@@ -69,7 +70,6 @@ const (
 	stateSoloistAPIKey
 	stateSoloistLoggingIn
 	stateSoloistPairing
-	statePlayerReady
 	stateFatal
 
 	deviceWaitAttempts = 20
@@ -103,11 +103,10 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
-	if m.player != nil {
-		return m.player.Update(message)
-	}
-
 	switch msg := message.(type) {
+	case tea.ColorProfileMsg:
+		m.colors = msg
+
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc":
@@ -222,21 +221,20 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m.soloistRetry(msg.err), nil
 
 	case libspotify.PlayerDevice:
-		m.state = statePlayerReady
-		m.playerDevice = &msg
-		mainModel := player.NewModel(
+		p := player.NewModel(
 			m.WindowSize,
 			m.ctx,
 			m.spotifyClient,
 			m.spotifyUser,
-			m.playerDevice,
+			&msg,
 			library.NewStore(config.LibraryFile),
 			m.publish,
 			soloist.SaveVolume,
 			soloist.Control{},
 		)
-		m.player = &mainModel
-		return m, m.player.Init()
+		start := p.Init()
+		next, cmd := p.Update(m.colors)
+		return next, tea.Batch(start, cmd)
 
 	case filedownloader.DownloadFinished:
 		return m.soloistDownloadFinished()
@@ -266,10 +264,6 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) View() tea.View {
-	if m.player != nil {
-		return m.player.View()
-	}
-
 	if m.activeModel != nil {
 		return views.FullScreen(m.activeModel.View().Content, m.Height)
 	}
