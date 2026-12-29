@@ -45,6 +45,23 @@ func TestDecode(t *testing.T) {
 	}
 }
 
+// The covers of Spotify are JPEGs. The test doesn't import image/jpeg, which
+// would hide that the package doesn't.
+func TestDecodeTakesJPEGs(t *testing.T) {
+	const green = "/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCACJ5//9k="
+	data, err := base64.StdEncoding.DecodeString(green)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := Decode(data, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := img.Bounds(), image.Rect(0, 0, 8, 8); got != want {
+		t.Fatalf("Decode is %v, want %v", got, want)
+	}
+}
+
 func TestSequences(t *testing.T) {
 	// Noise, so its PNG takes more than one chunk.
 	img := image.NewRGBA(image.Rect(0, 0, 64, 64))

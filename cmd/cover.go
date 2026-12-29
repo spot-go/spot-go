@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spot-go/spot-go/internal/media"
 	"github.com/spot-go/spot-go/internal/spotify"
@@ -34,7 +33,7 @@ var (
 // innerTerminals are the variables of the programs that draw a terminal of
 // their own in the terminal: what they run may still have the TERM and the
 // TERM_PROGRAM of the terminal, but they don't draw its images.
-var innerTerminals = []string{"TMUX", "STY", "ZELLIJ", "NVIM", "VIM_TERMINAL", "INSIDE_EMACS"}
+var innerTerminals = []string{"TMUX", "STY", "ZELLIJ", "NVIM", "VIM_TERMINAL", "INSIDE_EMACS", "TERMINAL_EMULATOR"}
 
 // drawsImages reports whether the terminal of the environment env is Ghostty
 // or Kitty, which draw images. The player asks the terminal what it is, but
@@ -63,14 +62,14 @@ func drawsImages(env []string) bool {
 // as writeStatus does, and with the cover of what plays on its left, as tall
 // as its lines, when out is a terminal that draws images and has room for
 // both: it then wraps the lines beside the cover. When it can't get the
-// cover, it writes the status without it.
+// cover, it writes the status without it, but nothing once ctx is canceled, as
+// when the command is interrupted.
 func showStatus(ctx context.Context, out io.Writer, s spotify.Status) error {
 	env := os.Environ()
 	w := colorWriter(out, env)
 	lines := statusLines(s)
 	columns, rows := terminalSize(out)
-	if s.Item == nil || s.Item.Artwork == "" || w.Profile == colorprofile.NoTTY || !drawsImages(env) ||
-		columns < minCoverColumns || rows <= len(lines) {
+	if s.Item == nil || s.Item.Artwork == "" || !drawsImages(env) || columns < minCoverColumns || rows <= len(lines) {
 		return writeStatus(w, s)
 	}
 	img, err := loadCover(ctx, s.Item.Artwork, len(lines))

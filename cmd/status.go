@@ -105,8 +105,9 @@ var (
 album, or the episode and its podcast, how far it played, the device, its
 volume, and shuffle and repeat.
 
-In Ghostty and Kitty, when the terminal is at least 70 columns wide, it also
-shows the cover of the album, or of the episode, on the left.
+In Ghostty and Kitty, when the terminal is at least 70 columns wide and taller than
+the status, it also shows the cover of the album, or of the episode, on the
+left.
 
 With --queue, it also shows the next 20 songs and episodes in the queue,
 numbered, with their artists, or their podcast, and how long they last. On a
@@ -175,7 +176,7 @@ while spot-go runs too.`,
 					return cmp.Or(werr, err)
 				}
 				columns, _ := terminalSize(out)
-				return writeQueue(colorWriter(out, os.Environ()), queue, columns)
+				return writeQueue(out, queue, columns)
 			})
 		},
 	}
@@ -370,7 +371,9 @@ func writeLines(w io.Writer, lines [][2]string, indent, columns int) error {
 			continue
 		}
 		if columns > 0 {
-			value = ansi.Wrap(value, columns-indent-labels-2, "")
+			// ansi.Wrap can put a space and a hyphen past its limit.
+			room := columns - indent - labels - 2
+			value = ansi.Hardwrap(ansi.Wrap(value, room-len(" -"), ""), room, false)
 		}
 		for part := range strings.SplitSeq(value, "\n") {
 			fmt.Fprintf(&b, "%*s%-*s  %s\n", indent, "", labels, label, part)
