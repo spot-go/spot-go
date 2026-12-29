@@ -1,12 +1,9 @@
 package player
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
-	_ "image/jpeg" // Spotify's covers are JPEGs.
-	_ "image/png"
 	"slices"
 	"strings"
 	"time"
@@ -14,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi/kitty"
+	"github.com/spot-go/spot-go/internal/ui/cover"
 	"github.com/spot-go/spot-go/internal/ui/styles"
-	"golang.org/x/image/draw"
 )
 
 type (
@@ -63,14 +60,9 @@ type (
 )
 
 const (
-	// coverRows and coverColumns are the size of the cover. Terminal cells
-	// are about twice as tall as they are wide, so it shows as a square.
-	coverRows    = 4
-	coverColumns = 2 * coverRows
-	coverGap     = "  "
-	// coverPixels is the size of the images spot-go sends to the terminal,
-	// enough for coverColumns on a high-density screen.
-	coverPixels = 192
+	// coverRows is how many rows tall the cover is.
+	coverRows = 4
+	coverGap  = "  "
 	// keptCovers is how many covers the terminal keeps.
 	keptCovers = 8
 	// coverRetryAfter is how long after failing, as while offline, a cover
@@ -78,6 +70,9 @@ const (
 	coverRetryAfter = time.Minute
 	noCover         = "♪"
 )
+
+// coverColumns is how many columns wide the cover is.
+var coverColumns = cover.Columns(coverRows)
 
 // noCoverStyle is the square in place of the cover while spot-go has none.
 var noCoverStyle = lipgloss.NewStyle().
@@ -142,25 +137,9 @@ func (m Model) loadCover(url string) tea.Cmd {
 		if err != nil {
 			return coverLoaded{url: url, err: err}
 		}
-		cover, _, err := image.Decode(bytes.NewReader(data))
-		if err != nil {
-			return coverLoaded{url: url, err: err}
-		}
-		return coverLoaded{url: url, image: scaled(cover, coverPixels)}
+		img, err := cover.Decode(data, coverRows)
+		return coverLoaded{url: url, image: img, err: err}
 	}
-}
-
-// scaled is img in at most size by size pixels. A terminal that draws a
-// bigger image in a few cells may skip most of its pixels.
-func scaled(img image.Image, size int) image.Image {
-	width, height := img.Bounds().Dx(), img.Bounds().Dy()
-	longest := max(width, height)
-	if longest <= size {
-		return img
-	}
-	small := image.NewRGBA(image.Rect(0, 0, max(1, width*size/longest), max(1, height*size/longest)))
-	draw.CatmullRom.Scale(small, small.Bounds(), img, img.Bounds(), draw.Src, nil)
-	return small
 }
 
 // coverLoaded sends the cover to the terminal, if it is still the one of what
@@ -184,7 +163,7 @@ func (m Model) coverLoaded(msg coverLoaded) (Model, tea.Cmd) {
 	}
 	m.cover.sent = append(sent, sentCover{url: msg.url, id: id})
 	return m, tea.Sequence(
-		func() tea.Msg { return tea.RawMsg{Msg: sendCover(id, msg.image)} },
+		func() tea.Msg { return tea.RawMsg{Msg: cover.Send(id, msg.image, coverRows)} },
 		func() tea.Msg { return coverSent{url: msg.url} },
 	)
 }
@@ -212,25 +191,6 @@ func (c coverArt) find(url string) int {
 // multiples: only the most significant byte of an id is a character of the
 // placeholder, and the rest is its color, which some users turn off.
 const firstCoverID = 1 << 24
-
-// sendCover is the sequence that gives the terminal the cover, with id,
-// without drawing it: the placeholders do (see coverPlaceholder).
-func sendCover(id int, cover image.Image) string {
-	var sequence strings.Builder
-	// Encoding a PNG in memory doesn't fail.
-	_ = kitty.EncodeGraphics(&sequence, cover, &kitty.Options{
-		Action:           kitty.TransmitAndPut,
-		Quiet:            2,
-		ID:               id,
-		Format:           kitty.PNG,
-		Transmission:     kitty.Direct,
-		Chunk:            true,
-		VirtualPlacement: true,
-		Columns:          coverColumns,
-		Rows:             coverRows,
-	})
-	return sequence.String()
-}
 
 // coverPlaceholder is the text the terminal draws the cover with id over.
 // Each character says which cell of the cover it is.

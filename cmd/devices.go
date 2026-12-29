@@ -332,7 +332,7 @@ func moveToOnce(cmd *cobra.Command, name string, verbose bool) error {
 	if !reported {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Warning: Spotify doesn't report the move yet, so this is what it reported last")
 	}
-	return writeStatus(colorWriter(cmd.OutOrStdout(), os.Environ()), status)
+	return showStatus(cmd.Context(), cmd.OutOrStdout(), status)
 }
 
 // findMove finds the device name names, among the devices Spotify lists and

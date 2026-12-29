@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"time"
 
@@ -220,7 +219,7 @@ func changePlaybackOnce(cmd *cobra.Command, change playbackChange, verbose bool)
 	if !reported {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: Spotify doesn't report the %s yet, so this is what it reported last\n", verb(playing))
 	}
-	return writeStatus(colorWriter(cmd.OutOrStdout(), os.Environ()), status)
+	return showStatus(cmd.Context(), cmd.OutOrStdout(), status)
 }
 
 // changeOwnPlayback makes the change on spot-go's own Soloist, on this

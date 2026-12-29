@@ -105,6 +105,9 @@ var (
 album, or the episode and its podcast, how far it played, the device, its
 volume, and shuffle and repeat.
 
+In Ghostty and Kitty, when the terminal is at least 70 columns wide, it also
+shows the cover of the album, or of the episode, on the left.
+
 With --queue, it also shows the next 20 songs and episodes in the queue,
 numbered, with their artists, or their podcast, and how long they last. On a
 terminal, it shortens the names and the artists that don't fit its width.
@@ -167,11 +170,12 @@ while spot-go runs too.`,
 				if statusAsJSON {
 					return writeStatusJSON(cmd.OutOrStdout(), status, queue)
 				}
-				w := colorWriter(cmd.OutOrStdout(), os.Environ())
-				if werr := writeStatus(w, status); werr != nil || err != nil || !statusQueue {
+				out := cmd.OutOrStdout()
+				if werr := showStatus(ctx, out, status); werr != nil || err != nil || !statusQueue {
 					return cmp.Or(werr, err)
 				}
-				return writeQueue(w, queue, terminalWidth(cmd.OutOrStdout()))
+				columns, _ := terminalSize(out)
+				return writeQueue(colorWriter(out, os.Environ()), queue, columns)
 			})
 		},
 	}
@@ -275,18 +279,18 @@ func agree(status spotify.Status, queue spotify.StatusQueue) bool {
 	return status.Item == nil || status.Item.URI == "" || queue.Playing == "" || status.Item.URI == queue.Playing
 }
 
-// terminalWidth is how many columns wide the terminal w writes to is, or 0
-// when w doesn't write to a terminal.
-func terminalWidth(w io.Writer) int {
+// terminalSize is how many columns and rows the terminal w writes to has, or
+// 0 of both when w doesn't write to a terminal.
+var terminalSize = func(w io.Writer) (columns, rows int) {
 	f, ok := w.(*os.File)
 	if !ok || !term.IsTerminal(f.Fd()) {
-		return 0
+		return 0, 0
 	}
-	width, _, err := term.GetSize(f.Fd())
+	columns, rows, err := term.GetSize(f.Fd())
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	return width
+	return columns, rows
 }
 
 // writeStatus writes s for people to read, one line for each thing it
@@ -294,6 +298,12 @@ func terminalWidth(w io.Writer) int {
 // played, and the device. The progress bar has colors, which w drops when
 // the output can't show them, as a colorprofile.Writer does.
 func writeStatus(w io.Writer, s spotify.Status) error {
+	return writeLines(w, statusLines(s), 0, 0)
+}
+
+// statusLines are the lines writeStatus writes of s: the label of each one
+// and its value, or only the label.
+func statusLines(s spotify.Status) [][2]string {
 	var lines [][2]string
 	add := func(label, value string) {
 		if value = printable(value); value != "" {
@@ -339,19 +349,33 @@ func writeStatus(w io.Writer, s spotify.Status) error {
 		add("Repeat", repeat(s.Repeat))
 	}
 
-	width := 0
+	return lines
+}
+
+// writeLines writes lines, with their values in a column, after indent
+// spaces. On a terminal columns columns wide, it wraps the values that don't
+// fit, in their column; with columns 0, it writes them whole.
+func writeLines(w io.Writer, lines [][2]string, indent, columns int) error {
+	labels := 0
 	for _, l := range lines {
 		if l[1] != "" {
-			width = max(width, len(l[0]))
+			labels = max(labels, len(l[0]))
 		}
 	}
 	var b strings.Builder
 	for _, l := range lines {
-		if l[1] == "" {
-			b.WriteString(l[0] + "\n")
+		label, value := l[0], l[1]
+		if value == "" {
+			b.WriteString(strings.Repeat(" ", indent) + label + "\n")
 			continue
 		}
-		fmt.Fprintf(&b, "%-*s  %s\n", width, l[0], l[1])
+		if columns > 0 {
+			value = ansi.Wrap(value, columns-indent-labels-2, "")
+		}
+		for part := range strings.SplitSeq(value, "\n") {
+			fmt.Fprintf(&b, "%*s%-*s  %s\n", indent, "", labels, label, part)
+			label = ""
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

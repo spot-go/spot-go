@@ -89,6 +89,9 @@ type (
 		// the error Spotify answers it, when not 0.
 		next        []string
 		queueStatus int
+		// artwork is the URL of the cover of the song Spotify plays, or
+		// empty when it has none.
+		artwork string
 
 		// unbounded has the requests whose context had no deadline: the
 		// commands give each step a timeout, as nothing else ends a request
@@ -326,6 +329,9 @@ func (f *fakeWebAPI) body() string {
 	}
 	if f.loaded {
 		item, kind = playingSong, "track"
+		if f.artwork != "" {
+			item = strings.Replace(item, `"images":[]`, fmt.Sprintf(`"images":[{"url":%q,"width":300,"height":300}]`, f.artwork), 1)
+		}
 	}
 	return fmt.Sprintf(`{"is_playing":%t,"progress_ms":60000,"shuffle_state":false,"repeat_state":"off","device":%s,"currently_playing_type":%q,"item":%s}`,
 		f.playing, device, kind, item)
