@@ -410,6 +410,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case coverLoaded:
 		return m.coverLoaded(msg)
 
+	case coverSent:
+		return m.coverSent(msg), nil
+
 	case coverRetry:
 		return m.coverRetry(msg)
 

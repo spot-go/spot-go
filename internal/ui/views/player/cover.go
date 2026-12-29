@@ -3,6 +3,7 @@ package player
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	_ "image/jpeg" // Spotify's covers are JPEGs.
 	_ "image/png"
@@ -51,6 +52,11 @@ type (
 		err   error
 	}
 
+	// coverSent is after the terminal got the cover at url.
+	coverSent struct {
+		url string
+	}
+
 	coverRetry struct {
 		url string
 	}
@@ -81,14 +87,17 @@ var noCoverStyle = lipgloss.NewStyle().
 	Height(coverRows).
 	Align(lipgloss.Center, lipgloss.Center)
 
-// drawsCovers reports whether the terminal that calls itself name draws an
-// image over placeholders. Other terminals with the Kitty graphics protocol
-// don't have them. Terminals only tell what they are when asked, so a
-// multiplexer such as tmux answers for the terminal it runs in, and gets no
-// covers.
+// drawsCovers reports whether the terminal that calls itself name, such as
+// "ghostty 1.3.1" or "kitty(0.46.2)", draws images over placeholders. Kitty
+// does since 0.28, and most other terminals with its graphics protocol don't.
+// A multiplexer such as tmux answers with its own name, so it gets no covers.
 func drawsCovers(name string) bool {
-	name = strings.ToLower(name)
-	return strings.HasPrefix(name, "ghostty") || strings.HasPrefix(name, "kitty")
+	if strings.HasPrefix(name, "ghostty") {
+		return true
+	}
+	var major, minor int
+	_, err := fmt.Sscanf(name, "kitty(%d.%d", &major, &minor)
+	return err == nil && (major > 0 || minor >= 28)
 }
 
 // terminalKnown shows covers in a terminal that draws them. The player then
@@ -103,12 +112,12 @@ func (m Model) terminalKnown(msg tea.TerminalVersionMsg) (Model, tea.Cmd) {
 
 // followCover keeps the cover on what plays: it loads the one of a new song
 // or episode, unless the terminal has it already, as for a song of the same
-// album. A play started from a tab doesn't know the cover until Spotify
-// reports it, so for followGrace after a play, having none changes nothing.
+// album. Until Spotify reports the cover of a play started from a tab, for
+// followGrace at most, the one before it still shows.
 func (m Model) followCover(cmd tea.Cmd) (Model, tea.Cmd) {
 	url := m.nowPlaying.info.Artwork
 	if !m.cover.supported || url == m.cover.url ||
-		url == "" && time.Since(m.nowPlaying.commandAt) < followGrace {
+		url == "" && m.nowPlaying.coverPending && time.Since(m.nowPlaying.commandAt) < followGrace {
 		return m, cmd
 	}
 	m.cover.url = url
@@ -154,8 +163,9 @@ func scaled(img image.Image, size int) image.Image {
 	return small
 }
 
-// coverLoaded sends the cover to the terminal and shows it, if it is still
-// the one of what plays. One that failed to load is tried again later.
+// coverLoaded sends the cover to the terminal, if it is still the one of what
+// plays, and then shows it: Kitty may not draw a cover that gets there after
+// its placeholders. A cover that failed to load is tried again later.
 func (m Model) coverLoaded(msg coverLoaded) (Model, tea.Cmd) {
 	switch {
 	case msg.url != m.cover.url || m.cover.find(msg.url) >= 0:
@@ -172,9 +182,18 @@ func (m Model) coverLoaded(msg coverLoaded) (Model, tea.Cmd) {
 		id = sent[0].id
 		sent = sent[1:]
 	}
-	m.cover.shown = id
 	m.cover.sent = append(sent, sentCover{url: msg.url, id: id})
-	return m, tea.Raw(sendCover(id, msg.image))
+	return m, tea.Sequence(
+		func() tea.Msg { return tea.RawMsg{Msg: sendCover(id, msg.image)} },
+		func() tea.Msg { return coverSent{url: msg.url} },
+	)
+}
+
+func (m Model) coverSent(msg coverSent) Model {
+	if i := m.cover.find(msg.url); i >= 0 && msg.url == m.cover.url {
+		m.cover.shown = m.cover.sent[i].id
+	}
+	return m
 }
 
 func (m Model) coverRetry(msg coverRetry) (Model, tea.Cmd) {

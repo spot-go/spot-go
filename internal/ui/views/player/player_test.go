@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -1037,10 +1038,11 @@ func (h *harness) exec(cmd tea.Cmd) []tea.Msg {
 		if r.panicky != nil {
 			h.t.Fatalf("command panicked: %v", r.panicky)
 		}
-		if batch, ok := r.msg.(tea.BatchMsg); ok {
+		// tea.BatchMsg, or the message of tea.Sequence, which has no name.
+		if cmds := reflect.ValueOf(r.msg); cmds.Kind() == reflect.Slice && cmds.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
 			var msgs []tea.Msg
-			for _, c := range batch {
-				msgs = append(msgs, h.exec(c)...)
+			for i := range cmds.Len() {
+				msgs = append(msgs, h.exec(cmds.Index(i).Interface().(tea.Cmd))...)
 			}
 			return msgs
 		}

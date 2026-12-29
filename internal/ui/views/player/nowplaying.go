@@ -14,6 +14,9 @@ type (
 	nowPlaying struct {
 		track
 		commandAt time.Time
+		// coverPending is true after a play started from a tab, which
+		// doesn't know the cover, until Spotify reports what plays.
+		coverPending bool
 	}
 
 	playbackConfirmed struct {
@@ -37,6 +40,7 @@ func (m Model) publishNowPlaying(item libspotify.URI, info media.Info, now time.
 		info.Artwork = m.nowPlaying.info.Artwork
 	}
 	m.nowPlaying.track = track{item: item, info: info, at: now}
+	m.nowPlaying.coverPending = false
 	if m.publish != nil {
 		m.publish(info)
 	}
@@ -89,6 +93,7 @@ func (m Model) playbackStarted(msg tea.Msg, uri, item libspotify.URI, info media
 	m.toggle.settled++
 	before := m.nowPlaying
 	m = m.publishCommand(item, info)
+	m.nowPlaying.coverPending = true
 	m.playerBar = m.playerBar.started(device)
 	if device != m.deviceSwitch.device.ID {
 		// The play went elsewhere than the last move, as to spot-go when
@@ -148,9 +153,12 @@ func (m Model) confirm(shows func(playing spotify.NowPlaying, since time.Duratio
 	}
 }
 
+// startedPlaying reports whether playing is the play of item from uri. An item
+// played on its own, such as an episode from the Search tab, has no uri, and
+// Spotify may still report where it is from, such as its show.
 func startedPlaying(playing spotify.NowPlaying, uri, item libspotify.URI, latest time.Duration) bool {
 	return playing.Item != "" &&
-		playing.Context == uri &&
+		(playing.Context == uri || uri == "" && item != "") &&
 		(item == "" || playing.Item == item) &&
 		playing.Progress <= latest+followGrace
 }
