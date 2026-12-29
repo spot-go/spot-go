@@ -26,7 +26,7 @@ layout: hextra-home
 
 <div class="hx:mt-6"></div>
 
-![The spot-go player on the Playlists tab, playing So What by Miles Davis on a phone](/images/player.png)
+![The spot-go player in Ghostty, playing So What by Miles Davis on a phone, with the cover of the album](/images/cover.png)
 
 <div class="hx:mt-12"></div>
 
