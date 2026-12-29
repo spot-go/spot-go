@@ -31,31 +31,35 @@ var (
 )
 
 // innerTerminals are the variables of the programs that draw a terminal of
-// their own in the terminal: what they run may still have the TERM and the
-// TERM_PROGRAM of the terminal, but they don't draw its images.
+// their own in the terminal: what they run may still have the TERM,
+// TERM_PROGRAM and LC_TERMINAL of the terminal, but they don't draw its images.
 var innerTerminals = []string{"TMUX", "STY", "ZELLIJ", "NVIM", "VIM_TERMINAL", "INSIDE_EMACS", "TERMINAL_EMULATOR"}
 
-// drawsImages reports whether the terminal of the environment env is Ghostty
-// or Kitty, which draw images. The player asks the terminal what it is, but
-// the answer can take a while, as over SSH, and a command that ended without
-// it would leave it to the shell, as typed text. TERM says so too, but in
-// Ghostty some set it to xterm-256color, which more hosts know.
-func drawsImages(env []string) bool {
+// drawing is what draws an image, some rows tall, in the terminal of the
+// environment env, which is Ghostty, Kitty or iTerm2, or nil in the others. The
+// player asks the terminal what it is, but the answer can take a while, as over
+// SSH, and a command that ended without it would leave it to the shell, as
+// typed text. TERM says so too, but in Ghostty some set it to xterm-256color,
+// which more hosts know. iTerm2 is an xterm by TERM, and says what it is in
+// LC_TERMINAL too, which gets to other hosts over SSH, but also to the programs
+// started from iTerm2: when they are terminals, most set TERM_PROGRAM.
+func drawing(env []string) func(img image.Image, rows int) string {
 	vars := make(map[string]string, len(env))
 	for _, kv := range env {
 		name, value, _ := strings.Cut(kv, "=")
 		vars[name] = value
 	}
 	if slices.ContainsFunc(innerTerminals, func(name string) bool { return vars[name] != "" }) {
-		return false
+		return nil
 	}
-	switch vars["TERM"] {
-	case "xterm-ghostty", "xterm-kitty":
-		return true
-	case "xterm-256color":
-		return vars["TERM_PROGRAM"] == "ghostty"
+	term, program := vars["TERM"], vars["TERM_PROGRAM"]
+	switch {
+	case term == "xterm-ghostty", term == "xterm-kitty", term == "xterm-256color" && program == "ghostty":
+		return cover.Draw
+	case strings.HasPrefix(term, "xterm") && (program == "iTerm.app" || program == "" && vars["LC_TERMINAL"] == "iTerm2"):
+		return cover.DrawITerm
 	}
-	return false
+	return nil
 }
 
 // showStatus writes s to out for people to read, with the colors out shows,
@@ -69,7 +73,8 @@ func showStatus(ctx context.Context, out io.Writer, s spotify.Status) error {
 	w := colorWriter(out, env)
 	lines := statusLines(s)
 	columns, rows := terminalSize(out)
-	if s.Item == nil || s.Item.Artwork == "" || !drawsImages(env) || columns < minCoverColumns || rows <= len(lines) {
+	draw := drawing(env)
+	if s.Item == nil || s.Item.Artwork == "" || draw == nil || columns < minCoverColumns || rows <= len(lines) {
 		return writeStatus(w, s)
 	}
 	img, err := loadCover(ctx, s.Item.Artwork, len(lines))
@@ -81,10 +86,9 @@ func showStatus(ctx context.Context, out io.Writer, s spotify.Status) error {
 	}
 
 	// The new lines first make room for the cover, at the bottom of the
-	// terminal too. The lines then go beside it, over spaces, which don't
-	// clear it.
+	// terminal too. The lines then go beside it.
 	room := strings.Repeat("\n", len(lines)) + ansi.CursorUp(len(lines))
-	if _, err := io.WriteString(out, room+cover.Draw(img, len(lines))); err != nil {
+	if _, err := io.WriteString(out, room+draw(img, len(lines))); err != nil {
 		return err
 	}
 	return writeLines(w, lines, cover.Columns(len(lines))+len(coverGap), columns)

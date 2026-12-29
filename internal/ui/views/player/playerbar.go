@@ -134,7 +134,7 @@ var (
 func (m Model) playerSize(rowHeight int) playerSize {
 	lines := m.Height - rowHeight
 	switch {
-	case m.cover.supported && m.Width >= minCoverPlayerWidth && lines-coverPlayerChrome >= minCoverPlayerContent:
+	case m.cover.supported() && m.Width >= minCoverPlayerWidth && lines-coverPlayerChrome >= minCoverPlayerContent:
 		return coverPlayer
 	case lines-fullPlayerChrome >= minFullPlayerContent:
 		return fullPlayer
