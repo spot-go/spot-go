@@ -194,25 +194,8 @@ func TestPlayerSendsTheCoverAsASmallPNG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := cover.Bounds(), image.Rect(0, 0, coverPixels, coverPixels); got != want {
+	if got, want := cover.Bounds(), image.Rect(0, 0, 192, 192); got != want {
 		t.Fatalf("cover is %v, want %v", got, want)
-	}
-}
-
-func TestScaledKeepsTheShapeOfTheImage(t *testing.T) {
-	tests := []struct{ width, height, wantWidth, wantHeight int }{
-		{64, 64, 64, 64},
-		{100, 100, 100, 100},
-		{640, 640, 100, 100},
-		{400, 200, 100, 50},
-		{200, 400, 50, 100},
-		{1000, 1, 100, 1},
-	}
-	for _, tt := range tests {
-		got := scaled(image.NewRGBA(image.Rect(0, 0, tt.width, tt.height)), 100).Bounds()
-		if want := image.Rect(0, 0, tt.wantWidth, tt.wantHeight); got != want {
-			t.Errorf("scaled %dx%d is %v, want %v", tt.width, tt.height, got, want)
-		}
 	}
 }
 

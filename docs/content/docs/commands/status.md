@@ -18,6 +18,10 @@ Repeat    on
 
 An episode shows its podcast in place of the artist and album, and an ad shows `An ad`. Progress shows how far it played as a bar, in the player's green on a terminal, then as time; without a duration, as for a local file, it shows only the time. The bar has no colors when the output isn't a terminal, or with `NO_COLOR` set. When Spotify plays on no device, as a while after a pause, it shows `Nothing is playing`. Repeat is `on` while Spotify repeats the playlist, album or podcast, and `one` while it repeats the song or episode.
 
+In [Ghostty](https://ghostty.org) and [Kitty](https://sw.kovidgoyal.net/kitty/), when the terminal is at least 70 columns wide and taller than the status, it also shows the cover of the album, or of the episode, on the left, and wraps the names that don't fit beside it. spot-go downloads the cover from Spotify each time, and shows the status without it when that takes more than 2 seconds. It knows the terminal by `TERM`, so the cover shows over SSH too, or, on this computer, by `TERM_PROGRAM` in a Ghostty with `TERM` set to `xterm-256color`. The cover doesn't show inside tmux or another terminal multiplexer, nor in the terminal of an editor, such as Neovim.
+
+![spot-go status in Ghostty, with the cover of the album that plays](/images/status-cover.png)
+
 When spot-go isn't logged in, or needs you to log in again, the command says so and fails. spot-go then logs in as it opens the player.
 
 `spot-go status --line` shows it on one line, for the status line of Claude Code, and exits with status 0 even when it can't tell what plays (see [Status line](/docs/commands/status-line)).
